@@ -56,3 +56,4 @@ alter table user_settings add column if not exists prepared_email_html text;
 alter table user_settings add column if not exists prepared_quote_texts text[] default '{}';
 alter table user_settings add column if not exists recent_personal_quote_texts text[] default '{}';
 alter table user_settings add column if not exists prepared_personal_quote_texts text[] default '{}';
+alter table quotes add column if not exists last_sent_at timestamptz;
