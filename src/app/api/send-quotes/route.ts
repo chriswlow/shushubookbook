@@ -47,10 +47,10 @@ export async function GET(req: Request) {
       })
 
       const newTexts: string[] = setting.prepared_quote_texts || []
-      const updatedTexts = [...newTexts, ...(setting.recent_quote_texts || [])].slice(0, 60)
+      const updatedTexts = [...newTexts, ...(setting.recent_quote_texts || [])].slice(0, 150)
 
       const newPersonalTexts: string[] = setting.prepared_personal_quote_texts || []
-      const updatedPersonalTexts = [...newPersonalTexts, ...(setting.recent_personal_quote_texts || [])].slice(0, 60)
+      const updatedPersonalTexts = [...newPersonalTexts, ...(setting.recent_personal_quote_texts || [])].slice(0, 150)
 
       const { error: updateError } = await supabase.from('user_settings').update({
         last_sent_at: new Date().toISOString(),
@@ -62,6 +62,17 @@ export async function GET(req: Request) {
       }).eq('user_id', setting.user_id)
 
       if (updateError) console.error('Failed to update settings after send:', updateError.message)
+
+      // Stamp each sent highlight so prepare-quotes rotates through the whole
+      // library before repeating any of them.
+      if (newPersonalTexts.length > 0) {
+        const { error: stampError } = await supabase
+          .from('quotes')
+          .update({ last_sent_at: new Date().toISOString() })
+          .eq('user_id', setting.user_id)
+          .in('text', newPersonalTexts)
+        if (stampError) console.error('Failed to stamp last_sent_at on quotes:', stampError.message)
+      }
       sent++
     } catch (err) {
       console.error('Email error for user', setting.user_id, ':', err)

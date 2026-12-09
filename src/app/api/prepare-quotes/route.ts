@@ -65,7 +65,34 @@ export async function GET(req: Request) {
     const recentPersonalTexts: string[] = setting.recent_personal_quote_texts || []
     const recentPersonalSet = new Set<string>(recentPersonalTexts)
 
-    // Pre-select personal quotes: exactly 1 per book, skipping recently-sent ones
+    // Personal highlights rotate like a shuffled deck: every highlight is sent
+    // once before any highlight is sent a second time. Each quote row carries
+    // its own last_sent_at, so the memory covers the whole library rather than
+    // a short window of recent texts.
+    //
+    // For highlights sent before last_sent_at existed, fall back to their
+    // position in the old recent-texts list (newest first) so they still count
+    // as recently sent.
+    const nowMs = Date.now()
+    const HOUR_MS = 60 * 60 * 1000
+    const lastSentMs = (q: any): number => {
+      if (q.last_sent_at) return Date.parse(q.last_sent_at)
+      const idx = recentPersonalTexts.indexOf(q.text)
+      if (idx >= 0) return nowMs - (idx + 1) * HOUR_MS
+      return -Infinity // never sent: highest priority
+    }
+    // A book whose every highlight was sent within this window is "resting":
+    // it goes to web search for a fresh quote instead of repeating itself.
+    const RECENT_WINDOW_MS = 30 * 24 * HOUR_MS
+    const isRecent = (q: any) => lastSentMs(q) > nowMs - RECENT_WINDOW_MS
+
+    // Random tiebreak so quotes with equal priority (e.g. never sent) still
+    // come out in a varied order.
+    const tiebreak = new Map<any, number>()
+    for (const q of (quotes || [])) tiebreak.set(q, Math.random())
+    const byOldestSent = (a: any, b: any) =>
+      (lastSentMs(a) - lastSentMs(b)) || (tiebreak.get(a)! - tiebreak.get(b)!)
+
     const quotesByBook = new Map<string, any[]>()
     for (const q of (quotes || [])) {
       if (!quotesByBook.has(q.book_id)) quotesByBook.set(q.book_id, [])
@@ -74,24 +101,22 @@ export async function GET(req: Request) {
     const candidatePersonalQuotes: any[] = []
     const staleFallbackQuotes: any[] = []
     for (const bookQuotes of Array.from(quotesByBook.values())) {
-      // Prefer highlights not recently sent.
-      const fresh = bookQuotes.filter(q => !recentPersonalSet.has(q.text))
-      if (fresh.length > 0) {
-        candidatePersonalQuotes.push(fresh[Math.floor(Math.random() * fresh.length)])
+      // This book's next highlight is the one sent longest ago (or never).
+      const next = [...bookQuotes].sort(byOldestSent)[0]
+      if (!isRecent(next)) {
+        candidatePersonalQuotes.push(next)
       } else {
-        // Every highlight from this book was sent recently. Don't repeat a
-        // stale one — leave this book out of personal selection so it flows
-        // into the web-search pool below and the AI can pull a *fresh* quote
-        // from it. Keep the least-recently-sent highlight as a last-resort
-        // fallback, used only if search can't fill the drop.
-        staleFallbackQuotes.push(
-          bookQuotes.reduce((best, q) =>
-            recentPersonalTexts.indexOf(q.text) > recentPersonalTexts.indexOf(best.text) ? q : best
-          )
-        )
+        // Every highlight from this book was sent recently. Leave the book out
+        // of personal selection so it flows into the web-search pool and the
+        // AI can pull a fresh quote from it. Keep its oldest highlight as a
+        // last-resort top-up if search can't fill the drop.
+        staleFallbackQuotes.push(next)
       }
     }
-    candidatePersonalQuotes.sort(() => Math.random() - 0.5)
+    // Books whose next highlight has waited longest go first, so the whole
+    // library rotates evenly instead of by chance.
+    candidatePersonalQuotes.sort(byOldestSent)
+    staleFallbackQuotes.sort(byOldestSent)
 
     // Slot allocation: reserve at least 1 slot for a non-highlighted book if available
     const guaranteedSearches = Math.min(1, nonHighlightedBooks.length)
@@ -119,8 +144,8 @@ export async function GET(req: Request) {
 
     const avoidSection = recentTexts.length > 0
       ? isZh
-        ? `\n以下書摘近期已寄出，請勿重複：\n${recentTexts.slice(0, 10).map(t => `- "${t.substring(0, 80)}"`).join('\n')}`
-        : `\nThese quotes were recently sent — do NOT reuse them:\n${recentTexts.slice(0, 10).map(t => `- "${t.substring(0, 80)}"`).join('\n')}`
+        ? `\n以下書摘近期已寄出，請勿重複：\n${recentTexts.slice(0, 60).map(t => `- "${t.substring(0, 80)}"`).join('\n')}`
+        : `\nThese quotes were recently sent — do NOT reuse them:\n${recentTexts.slice(0, 60).map(t => `- "${t.substring(0, 80)}"`).join('\n')}`
       : ''
 
     const basePrompt = isZh
@@ -129,7 +154,7 @@ ${userQuotesText}${avoidSection}
 
 任務一——書摘：最多選 ${quoteCount} 句書摘。
 步驟 1：收錄上方所有個人畫線，逐字引用，不可更改。
-${booksToSearch.length > 0 ? `步驟 2：你有 ${booksToSearch.length} 本書需要搜尋：${searchBooksText}。每本書只能搜尋一次，不可重複。請搜尋「site:goodreads.com/quotes [書名]」，每本書只選最受讀者喜愛的 1 句。重要：若某本書有中文版（繁體或簡體），請直接引用中文版原文。只有在該書確實沒有中文版時，才可使用英文原文。` : ''}
+${booksToSearch.length > 0 ? `步驟 2：你有 ${booksToSearch.length} 本書需要搜尋：${searchBooksText}。每本書只能搜尋一次，不可重複。請搜尋「site:goodreads.com/quotes [書名]」，每本書選 1 句受讀者喜愛、且不在上方「近期已寄出」清單中的書摘——不必是最熱門的第一名，請盡量變化。重要：若某本書有中文版（繁體或簡體），請直接引用中文版原文。只有在該書確實沒有中文版時，才可使用英文原文。` : ''}
 多樣性原則：整封信中每本書最多只能出現 1 句（包含個人畫線與 AI 搜尋）。
 
 任務二——選書推薦：根據用戶的書單，推薦一本他們尚未讀過、但可能會喜歡的書，附上一句推薦理由。
@@ -141,7 +166,7 @@ ${userQuotesText}${avoidSection}
 
 Task 1 — Quotes: Return up to ${quoteCount} quotes total.
 Step 1: Include ALL personal highlights listed above — copy them verbatim, do not alter.
-${booksToSearch.length > 0 ? `Step 2: Search for quotes from these ${booksToSearch.length} book(s): ${searchBooksText}. Do exactly ONE search per book — no more. Search "site:goodreads.com/quotes [book title]" and pick the single most loved quote per book. Never do two searches on the same book.
+${booksToSearch.length > 0 ? `Step 2: Search for quotes from these ${booksToSearch.length} book(s): ${searchBooksText}. Do exactly ONE search per book — no more. Search "site:goodreads.com/quotes [book title]" and pick ONE well-loved quote per book that is NOT in the recently-sent list above. It does not have to be the #1 most popular quote — vary your choice. Never do two searches on the same book.
 Only include quotes found via search or certain to be verbatim from the book.` : ''}
 Diversity rule: Maximum 1 quote per book across the entire email — personal highlights and AI quotes combined.
 
