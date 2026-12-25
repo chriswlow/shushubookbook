@@ -8,23 +8,21 @@ module.exports = {
   theme: {
     extend: {
       fontFamily: {
-        serif: ['Playfair Display', 'Georgia', 'serif'],
-        sans: ['DM Sans', 'system-ui', 'sans-serif'],
+        serif: ['Literata', '"Noto Serif TC"', 'Georgia', 'serif'],
+        sans: ['"Atkinson Hyperlegible Next"', '"PingFang TC"', '"Microsoft JhengHei"', '"Noto Sans TC"', 'system-ui', 'sans-serif'],
       },
       colors: {
-        stone: {
-          50: '#fafaf9',
-          100: '#f5f5f4',
-          200: '#e7e5e4',
-          300: '#d6d3d1',
-          400: '#a8a29e',
-          500: '#78716c',
-          600: '#57534e',
-          700: '#44403c',
-          800: '#292524',
-          900: '#1c1917',
-        }
-      }
+        ink: { DEFAULT: '#14213d', hover: '#2a3d6b' },
+        soft: '#4a5770',    // secondary text, 6:1 or better on every background here
+        edge: '#76839a',    // outlines of controls
+        line: '#cbd3df',    // dividers
+        ground: '#eaeff5',  // page
+        tint: '#f4f7fa',    // forms inside a panel
+        selected: '#dce5f1',
+        marker: '#ffe14d',  // search matches only
+        danger: '#a3211b',
+        success: '#17633b',
+      },
     },
   },
   plugins: [],

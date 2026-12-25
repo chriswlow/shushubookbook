@@ -8,16 +8,20 @@ import { createClient } from '@/lib/supabase'
 import { translations, type Language } from '@/lib/translations'
 import { extractDocxText } from '@/lib/docx-text'
 import { withLineBreaks } from '@/lib/quote-text'
+import { matchesQuery, highlightParts } from '@/lib/search'
 
 type Book = { id: string; title: string; author: string; cover_url?: string; created_at: string }
 type Quote = { id: string; text: string; page_number?: number; source: string; book_id: string; books?: { title: string } }
 type Tab = 'books' | 'quotes' | 'settings'
 
-function BookCombobox({ books, value, onChange, placeholder }: {
+function BookCombobox({ id, books, value, onChange, placeholder, noMatches, clearLabel }: {
+  id: string
   books: Book[]
   value: string
   onChange: (id: string) => void
   placeholder: string
+  noMatches: string
+  clearLabel: string
 }) {
   const [search, setSearch] = useState('')
   const [open, setOpen] = useState(false)
@@ -32,40 +36,61 @@ function BookCombobox({ books, value, onChange, placeholder }: {
   return (
     <div className="relative">
       <input
+        id={id}
         value={open ? search : (selected?.title ?? '')}
         onChange={e => { setSearch(e.target.value); setOpen(true) }}
         onFocus={() => { setSearch(''); setOpen(true) }}
+        onKeyDown={e => {
+          if (e.key === 'Escape') setOpen(false)
+          if (e.key === 'Enter' && open) {
+            e.preventDefault()
+            if (search && filtered[0]) { onChange(filtered[0].id); setSearch(''); setOpen(false) }
+          }
+        }}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         placeholder={placeholder}
-        className="input pr-8"
+        className="input pr-12"
         autoComplete="off"
       />
       {selected && (
         <button
           type="button"
           onMouseDown={e => { e.preventDefault(); onChange(''); setSearch('') }}
-          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 text-xs px-1"
+          className="absolute right-0 top-0 w-12 h-12 text-soft hover:text-ink"
+          aria-label={clearLabel}
         >✕</button>
       )}
       {open && (
-        <div className="absolute z-20 left-0 right-0 top-full mt-1 bg-white border border-stone-200 rounded-xl shadow-lg overflow-hidden max-h-52 overflow-y-auto">
+        <div className="absolute z-20 left-0 right-0 top-full mt-1 bg-white border border-edge rounded-lg shadow-lg max-h-64 overflow-y-auto">
           {filtered.slice(0, 10).map(book => (
             <button
               key={book.id}
               type="button"
               onMouseDown={() => { onChange(book.id); setSearch(''); setOpen(false) }}
-              className="w-full text-left px-3 py-2.5 hover:bg-stone-50 transition-colors border-b border-stone-100 last:border-0"
+              className="w-full min-h-[44px] text-left px-3.5 py-2.5 hover:bg-tint border-b border-line last:border-0"
             >
-              <span className="text-sm font-medium text-stone-800">{book.title}</span>
-              {book.author && <span className="text-xs text-stone-400 ml-2">{book.author}</span>}
+              <span className="font-semibold">{book.title}</span>
+              {book.author && <span className="text-base text-soft ml-2">{book.author}</span>}
             </button>
           ))}
           {filtered.length === 0 && (
-            <div className="px-3 py-2.5 text-sm text-stone-400">No books found</div>
+            <div className="px-3.5 py-2.5 text-soft">{noMatches}</div>
           )}
         </div>
       )}
     </div>
+  )
+}
+
+function Highlighted({ text, query }: { text: string; query: string }) {
+  return (
+    <>
+      {highlightParts(text, query).map((part, i) =>
+        part.match
+          ? <mark key={i} className="bg-marker text-ink rounded-sm shadow-[0_0_0_2px_#ffe14d]">{part.text}</mark>
+          : part.text
+      )}
+    </>
   )
 }
 
@@ -83,13 +108,13 @@ export default function DashboardPage() {
 
   // Forms
   const [showAddBook, setShowAddBook] = useState(false)
-  const [showAddQuote, setShowAddQuote] = useState(true)
-  const [showUpload, setShowUpload] = useState(false)
+  const [quotePanel, setQuotePanel] = useState<'add' | 'import' | null>(null)
   const [bookTitle, setBookTitle] = useState('')
   const [bookAuthor, setBookAuthor] = useState('')
   const [quoteText, setQuoteText] = useState('')
   const [quotePage, setQuotePage] = useState('')
   const [quoteBookId, setQuoteBookId] = useState('')
+  const [quoteSearch, setQuoteSearch] = useState('')
   const [quoteFilterBookId, setQuoteFilterBookId] = useState('')
   const [quoteSaved, setQuoteSaved] = useState(false)
   const [uploadBookId, setUploadBookId] = useState('')
@@ -113,14 +138,28 @@ export default function DashboardPage() {
   const [deliveryHour, setDeliveryHour] = useState(8)
   const [quoteCount, setQuoteCount] = useState(4)
   const [paused, setPaused] = useState(false)
+  const [settingsError, setSettingsError] = useState('')
   const [settingsSaved, setSettingsSaved] = useState(false)
   const [testingEmail, setTestingEmail] = useState(false)
   const [testEmailResult, setTestEmailResult] = useState<{ ok: boolean; message: string } | null>(null)
 
+  // Supabase returns at most 1,000 rows per request, and search has to cover them all.
+  const fetchAllQuotes = useCallback(async (userId: string) => {
+    const pageSize = 1000
+    const all: Quote[] = []
+    for (let from = 0; ; from += pageSize) {
+      const { data, error } = await supabase.from('quotes').select('*, books(title)').eq('user_id', userId)
+        .order('created_at', { ascending: false }).order('id').range(from, from + pageSize - 1)
+      if (error || !data) return null
+      all.push(...data)
+      if (data.length < pageSize) return all
+    }
+  }, [supabase])
+
   const fetchData = useCallback(async (userId: string) => {
-    const [{ data: booksData }, { data: quotesData }, { data: settingsData }] = await Promise.all([
+    const [{ data: booksData }, quotesData, { data: settingsData }] = await Promise.all([
       supabase.from('books').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
-      supabase.from('quotes').select('*, books(title)').eq('user_id', userId).order('created_at', { ascending: false }),
+      fetchAllQuotes(userId),
       supabase.from('user_settings').select('*').eq('user_id', userId).single(),
     ])
     if (booksData) setBooks(booksData)
@@ -132,7 +171,7 @@ export default function DashboardPage() {
       setQuoteCount(settingsData.quote_count ?? 4)
       setPaused(settingsData.paused ?? false)
     }
-  }, [supabase])
+  }, [supabase, fetchAllQuotes])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -172,7 +211,7 @@ export default function DashboardPage() {
   const handleConfirmBook = async () => {
     const duplicate = books.some(b => b.title.toLowerCase() === bookConfirmation!.title.toLowerCase())
     if (duplicate) {
-      setBookSaveError('This book is already in your library.')
+      setBookSaveError(t.dashboard.duplicateBook)
       return
     }
     setSaving(true)
@@ -235,20 +274,34 @@ export default function DashboardPage() {
     setQuoteText('')
     setQuotePage('')
     setQuoteSaved(true)
+    setQuoteSearch('')
+    setQuoteFilterBookId(quoteBookId)
     setTimeout(() => setQuoteSaved(false), 2000)
     await fetchData(user.id)
     setSaving(false)
   }
 
+  // Pausing takes effect right away, without waiting for "Save settings".
+  const handleTogglePause = async () => {
+    setSaving(true)
+    setSettingsError('')
+    const { error } = await supabase.from('user_settings')
+      .upsert({ user_id: user.id, paused: !paused }, { onConflict: 'user_id' })
+    if (error) setSettingsError(error.message)
+    else setPaused(!paused)
+    setSaving(false)
+  }
+
   const handleSaveSettings = async () => {
     setSaving(true)
+    setSettingsError('')
     const { error } = await supabase.from('user_settings').upsert({
       user_id: user.id, frequency, delivery_email: deliveryEmail, language: lang,
       delivery_hour: deliveryHour, quote_count: quoteCount, paused,
     }, { onConflict: 'user_id' })
     if (error) {
       console.error('Settings save error:', error)
-      alert(`Settings error: ${error.message}`)
+      setSettingsError(error.message)
       setSaving(false)
       return
     }
@@ -338,466 +391,550 @@ export default function DashboardPage() {
     setSaving(false)
   }
 
+  const goToQuotes = (bookId: string) => {
+    setQuoteSearch('')
+    setQuoteFilterBookId(bookId)
+    setTab('quotes')
+  }
+
+  const openAddBook = (title = '') => {
+    setBookTitle(title)
+    setBookAuthor('')
+    setBookConfirmation(null)
+    setBookSaveError('')
+    setShowAddBook(true)
+  }
+
+  const closeAddBook = () => {
+    setShowAddBook(false)
+    setBookConfirmation(null)
+    setBookSaveError('')
+  }
+
+  const openAddQuote = () => {
+    if (quoteFilterBookId) setQuoteBookId(quoteFilterBookId)
+    setQuotePanel('add')
+  }
+
   if (loading) return (
-    <div className="min-h-screen bg-stone-50 flex items-center justify-center">
-      <div className="font-serif text-stone-400 text-lg">Loading...</div>
+    <div className="min-h-screen flex items-center justify-center text-soft">{t.auth.loading}</div>
+  )
+
+  const query = quoteSearch.trim()
+  const filterBook = books.find(b => b.id === quoteFilterBookId)
+  const matchingByBook = new Map<string, Quote[]>()
+  const bookById = new Map(books.map(b => [b.id, b]))
+  for (const quote of quotes) {
+    const book = bookById.get(quote.book_id)
+    if (!matchesQuery(`${withLineBreaks(quote.text)}\n${book?.title ?? ''}\n${book?.author ?? ''}`, query)) continue
+    matchingByBook.set(quote.book_id, [...(matchingByBook.get(quote.book_id) ?? []), quote])
+  }
+  const countFor = (bookId: string) => matchingByBook.get(bookId)?.length ?? 0
+  const matchingTotal = books.reduce((sum, b) => sum + countFor(b.id), 0)
+  const bookFilters = [
+    { id: '', title: t.dashboard.allBooks, count: matchingTotal },
+    ...books.filter(b => countFor(b.id) > 0 || b.id === quoteFilterBookId)
+      .map(b => ({ id: b.id, title: b.title, count: countFor(b.id) })),
+  ]
+  const quoteGroups = books.filter(b => countFor(b.id) > 0 && (!quoteFilterBookId || b.id === quoteFilterBookId))
+  const shownCount = quoteFilterBookId ? countFor(quoteFilterBookId) : matchingTotal
+
+  const quoteTotals = new Map<string, number>()
+  for (const quote of quotes) quoteTotals.set(quote.book_id, (quoteTotals.get(quote.book_id) ?? 0) + 1)
+  const shownBooks = books.filter(b => matchesQuery(`${b.title}\n${b.author ?? ''}`, bookSearch))
+
+  const tabs: { id: Tab; label: string }[] = [
+    { id: 'quotes', label: t.dashboard.navQuotes },
+    { id: 'books', label: t.dashboard.navBooks },
+    { id: 'settings', label: t.dashboard.navDelivery },
+  ]
+
+  const choiceClass = (selected: boolean) =>
+    `min-w-[48px] min-h-[48px] px-[18px] rounded-lg border font-semibold transition-colors ${
+      selected ? 'bg-ink border-ink text-white' : 'bg-white border-edge hover:border-ink'
+    }`
+
+  const needBooksFirst = (
+    <div className="flex flex-wrap items-center gap-4">
+      <p>{t.dashboard.addBooksFirst}</p>
+      <button type="button" onClick={() => { setTab('books'); openAddBook() }} className="btn-primary">{t.dashboard.addBook}</button>
     </div>
   )
 
   return (
-    <div className="min-h-screen bg-stone-50">
-      {/* Nav */}
-      <nav className="bg-white border-b border-stone-100 px-6 py-4">
-        <div className="max-w-5xl mx-auto flex items-center justify-between">
-          <span className="font-serif text-xl font-bold">ShuDrop</span>
-          <div className="flex items-center gap-4">
+    <div className="min-h-screen px-4 sm:px-8 pb-12" lang={lang === 'zh' ? 'zh-Hant' : 'en'}>
+      <header className="max-w-[1120px] mx-auto pt-3.5 pb-5 md:pb-9 flex flex-wrap items-center justify-between gap-x-10 gap-y-1">
+        <span className="font-serif text-[25px] font-bold">ShuDrop</span>
+        <nav className="order-3 w-full md:order-none md:w-auto md:flex-1 flex gap-6 md:gap-8">
+          {tabs.map(({ id, label }) => (
             <button
-              onClick={() => setLang(lang === 'en' ? 'zh' : 'en')}
-              className="text-sm text-stone-500 hover:text-stone-800 px-3 py-1 border border-stone-200 rounded-full transition-colors"
+              key={id}
+              onClick={() => setTab(id)}
+              aria-current={tab === id ? 'page' : undefined}
+              className={`min-h-[44px] border-b-[3px] ${tab === id ? 'border-ink font-bold' : 'border-transparent hover:border-edge'}`}
             >
-              {lang === 'en' ? '中文' : 'EN'}
-            </button>
-            <span className="text-sm text-stone-400 hidden sm:block">{user?.email}</span>
-            <button onClick={handleSignOut} className="text-sm text-stone-500 hover:text-stone-800 transition-colors">
-              {t.nav.signOut}
-            </button>
-          </div>
-        </div>
-      </nav>
-
-      <div className="max-w-5xl mx-auto px-6 py-8">
-        <h1 className="font-serif text-2xl font-bold text-stone-900 mb-6">
-          {t.dashboard.welcome} 👋
-        </h1>
-
-        {/* Tabs */}
-        <div className="flex gap-1 mb-8 bg-stone-100 rounded-xl p-1 w-fit">
-          {(['books', 'quotes', 'settings'] as Tab[]).map(tabName => (
-            <button
-              key={tabName}
-              onClick={() => setTab(tabName)}
-              className={`px-5 py-2 rounded-lg text-sm font-medium transition-all ${
-                tab === tabName ? 'bg-white shadow-sm text-stone-900' : 'text-stone-500 hover:text-stone-700'
-              }`}
-            >
-              {t.dashboard[tabName as keyof typeof t.dashboard] as string}
+              {label}
             </button>
           ))}
+        </nav>
+        <div className="flex items-center gap-2">
+          <span className="hidden lg:block text-base text-soft">{user?.email}</span>
+          <button onClick={() => setLang(lang === 'en' ? 'zh' : 'en')} className="btn-quiet">
+            {lang === 'en' ? '中文' : 'EN'}
+          </button>
+          <button onClick={handleSignOut} className="btn-quiet">{t.nav.signOut}</button>
         </div>
+      </header>
 
-        {/* Books Tab */}
-        {tab === 'books' && (
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="font-serif text-xl font-bold text-stone-800">
-                {t.dashboard.books}
-                <span className="ml-2 text-sm font-normal text-stone-400">{books.length}</span>
-              </h2>
-              <button onClick={() => { setShowAddBook(!showAddBook); setBookConfirmation(null) }} className="btn-primary text-sm px-4 py-2">
-                + {t.dashboard.addBook}
-              </button>
-            </div>
-
-            {books.length > 0 && (
-              <input
-                value={bookSearch}
-                onChange={e => setBookSearch(e.target.value)}
-                placeholder="Search your books..."
-                className="input mb-4"
-              />
-            )}
-
-            {showAddBook && !bookConfirmation && (
-              <form onSubmit={handleAddBook} className="card mb-4 space-y-3">
-                <div>
-                  <label className="text-xs font-medium text-stone-500 uppercase tracking-wide block mb-1.5">{t.dashboard.bookTitle}</label>
-                  <input value={bookTitle} onChange={e => setBookTitle(e.target.value)} className="input" required />
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-stone-500 uppercase tracking-wide block mb-1.5">{t.dashboard.bookAuthor}</label>
-                  <input value={bookAuthor} onChange={e => setBookAuthor(e.target.value)} className="input" />
-                </div>
-                <div className="flex gap-2">
-                  <button type="submit" disabled={confirmingBook} className="btn-primary text-sm px-4 py-2">
-                    {confirmingBook ? t.dashboard.confirmingBook : t.dashboard.save}
-                  </button>
-                  <button type="button" onClick={() => setShowAddBook(false)} className="btn-secondary text-sm px-4 py-2">{t.dashboard.cancel}</button>
-                </div>
-              </form>
-            )}
-
-            {showAddBook && bookConfirmation && (
-              <div className="card mb-4 space-y-4">
-                <div className={`flex items-start gap-3 p-3 rounded-xl ${bookConfirmation.found ? 'bg-emerald-50 border border-emerald-100' : 'bg-amber-50 border border-amber-100'}`}>
-                  <span className="text-lg mt-0.5">{bookConfirmation.found ? '✓' : '?'}</span>
-                  <p className={`text-sm font-medium ${bookConfirmation.found ? 'text-emerald-800' : 'text-amber-800'}`}>
-                    {bookConfirmation.found ? t.dashboard.bookFound : t.dashboard.bookNotFound}
-                  </p>
-                </div>
-                <div className="flex gap-4">
-                  {bookConfirmation.cover_url && (
-                    <img src={bookConfirmation.cover_url} alt={bookConfirmation.title} className="w-14 h-20 object-cover rounded-lg shadow-sm flex-shrink-0" />
-                  )}
-                  <div>
-                    <p className="font-serif font-bold text-stone-900 text-lg leading-snug">{bookConfirmation.title}</p>
-                    {bookConfirmation.author && <p className="text-sm text-stone-500 mt-0.5">{bookConfirmation.author}</p>}
-                    {bookConfirmation.description && <p className="text-sm text-stone-400 mt-2 italic">{bookConfirmation.description}</p>}
-                  </div>
-                </div>
-                {bookSaveError && (
-                  <p className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{bookSaveError}</p>
-                )}
-                <div className="flex gap-2">
-                  <button onClick={handleConfirmBook} disabled={saving} className="btn-primary text-sm px-4 py-2">{saving ? 'Saving...' : t.dashboard.confirmAdd}</button>
-                  <button onClick={() => { setBookConfirmation(null); setBookSaveError('') }} className="btn-secondary text-sm px-4 py-2">{t.dashboard.editEntry}</button>
-                  <button onClick={() => { setShowAddBook(false); setBookConfirmation(null); setBookSaveError('') }} className="btn-secondary text-sm px-4 py-2">{t.dashboard.cancel}</button>
-                </div>
-              </div>
-            )}
-
-            {books.length === 0 ? (
-              <div className="card text-center text-stone-400 py-12">{t.dashboard.noBooks}</div>
-            ) : (
-              <div className="grid sm:grid-cols-2 gap-3">
-                {books.filter(b =>
-                  b.title.toLowerCase().includes(bookSearch.toLowerCase()) ||
-                  (b.author && b.author.toLowerCase().includes(bookSearch.toLowerCase()))
-                ).map(book => (
-                  <div key={book.id} className="card hover:shadow-md transition-shadow">
-                    <div className="flex gap-3">
-                      {book.cover_url && (
-                        <img src={book.cover_url} alt={book.title} className="w-12 h-16 object-cover rounded shadow-sm flex-shrink-0" />
-                      )}
-                      <div className="flex-1 min-w-0">
-                        <h3 className="font-serif font-bold text-stone-900 leading-snug">{book.title}</h3>
-                        {book.author && <p className="text-sm text-stone-400 mt-1">{book.author}</p>}
-                      </div>
-                      <button
-                        onClick={() => setDeletingBookId(deletingBookId === book.id ? null : book.id)}
-                        className="text-stone-300 hover:text-red-400 transition-colors flex-shrink-0 self-start text-base leading-none"
-                        aria-label="Remove book"
-                      >✕</button>
-                    </div>
-                    {deletingBookId === book.id && (
-                      <div className="mt-3 p-3 bg-red-50 border border-red-100 rounded-xl space-y-2">
-                        <p className="text-xs text-red-700">{t.dashboard.confirmDeleteBook}</p>
-                        <div className="flex gap-2">
-                          <button onClick={() => handleDeleteBook(book.id)} className="text-xs px-3 py-1.5 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors">
-                            {t.dashboard.deleteBook}
-                          </button>
-                          <button onClick={() => setDeletingBookId(null)} className="text-xs px-3 py-1.5 border border-stone-200 text-stone-600 rounded-lg hover:border-stone-400 transition-colors">
-                            {t.dashboard.cancel}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Quotes Tab */}
+      <main className="max-w-[1120px] mx-auto">
+        {/* Quotes */}
         {tab === 'quotes' && (
-          <div>
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="font-serif text-xl font-bold text-stone-800">{t.dashboard.quotes}</h2>
-              <button
-                onClick={() => setShowUpload(v => !v)}
-                className={`text-sm px-4 py-2 rounded-full font-medium transition-all border ${
-                  showUpload ? 'bg-stone-900 text-white border-stone-900' : 'border-stone-200 text-stone-600 hover:border-stone-400'
-                }`}
-              >
-                {t.dashboard.uploadGooglePlayTitle}
-              </button>
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+              <h1 className="page-title">{t.dashboard.navQuotes}</h1>
+              <div className="flex flex-wrap gap-3">
+                <button onClick={openAddQuote} aria-expanded={quotePanel === 'add'} className="btn-primary">{t.dashboard.addQuote}</button>
+                <button
+                  onClick={() => setQuotePanel(quotePanel === 'import' ? null : 'import')}
+                  aria-expanded={quotePanel === 'import'}
+                  aria-label={t.dashboard.importHighlights}
+                  className="btn-secondary"
+                >
+                  <span className="sm:hidden">{t.dashboard.importQuotes}</span>
+                  <span className="hidden sm:inline">{t.dashboard.importHighlights}</span>
+                </button>
+              </div>
             </div>
 
-            {/* Upload Google Play Highlights — toggled from header */}
-            {showUpload && (
-              <div className="card mb-4">
-                <p className="text-xs text-stone-400 mb-3">{t.dashboard.uploadHighlightsHint}</p>
-                {books.length > 0 ? (
-                  uploadConfirming ? (
-                    /* Review step */
-                    <div>
-                      <div className="flex items-center justify-between mb-3">
-                        <p className="text-sm font-medium text-stone-700">
-                          {uploadParsedQuotes.length} {t.dashboard.quotesFound} — {t.dashboard.reviewBeforeImport}
-                        </p>
-                        <div className="flex gap-3 text-xs text-stone-500">
-                          <button type="button" onClick={() => setUploadParsedQuotes(q => q.map(x => ({ ...x, selected: true })))} className="hover:text-stone-800">{t.dashboard.selectAll}</button>
-                          <button type="button" onClick={() => setUploadParsedQuotes(q => q.map(x => ({ ...x, selected: false })))} className="hover:text-stone-800">{t.dashboard.deselectAll}</button>
-                        </div>
-                      </div>
-                      <div className="space-y-2 max-h-96 overflow-y-auto pr-1 mb-4">
-                        {uploadParsedQuotes.map((q) => (
-                          <div key={q.id} className={`flex gap-3 p-3 rounded-xl border transition-colors ${q.selected ? 'border-stone-200 bg-white' : 'border-stone-100 bg-stone-50 opacity-50'}`}>
-                            <input
-                              type="checkbox"
-                              checked={q.selected}
-                              onChange={() => setUploadParsedQuotes(prev => prev.map(x => x.id === q.id ? { ...x, selected: !x.selected } : x))}
-                              className="mt-1 flex-shrink-0 accent-stone-900"
+            <div className="panel">
+              <div role="search" className="flex items-center gap-3 px-4 md:px-7 border-b-2 border-ink focus-within:bg-tint">
+                <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className="flex-shrink-0">
+                  <circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 21 21" />
+                </svg>
+                <input
+                  value={quoteSearch}
+                  onChange={e => setQuoteSearch(e.target.value)}
+                  placeholder={t.dashboard.searchQuotes}
+                  aria-label={t.dashboard.searchQuotes}
+                  autoComplete="off"
+                  className="flex-1 min-w-0 min-h-[64px] md:min-h-[76px] px-1 bg-transparent font-serif text-lg sm:text-xl md:text-2xl text-ellipsis focus-visible:outline-none"
+                />
+                {quoteSearch && (
+                  <button onClick={() => setQuoteSearch('')} className="btn-quiet">{t.dashboard.clearSearch}</button>
+                )}
+              </div>
+
+              <div className="md:flex">
+                {/* Book filter: a menu on phones, a list beside the results on wider screens */}
+                <div className="md:hidden flex items-center gap-3 px-5 py-3.5 border-b border-line">
+                  <label htmlFor="quote-filter" className="font-semibold flex-shrink-0">{t.dashboard.book}</label>
+                  <select id="quote-filter" value={quoteFilterBookId} onChange={e => setQuoteFilterBookId(e.target.value)} className="input min-w-0">
+                    {bookFilters.map(f => <option key={f.id} value={f.id}>{f.title} ({f.count})</option>)}
+                  </select>
+                </div>
+                <div role="group" aria-label={t.dashboard.filterByBook} className="hidden md:block w-60 flex-shrink-0 px-3 py-4 max-h-[80vh] overflow-y-auto">
+                  {bookFilters.map(f => (
+                    <button
+                      key={f.id}
+                      onClick={() => setQuoteFilterBookId(f.id)}
+                      aria-pressed={quoteFilterBookId === f.id}
+                      className={`w-full min-h-[46px] px-4 py-2 rounded-md flex items-center justify-between gap-3 text-left ${
+                        quoteFilterBookId === f.id ? 'bg-selected font-bold' : 'hover:bg-tint'
+                      }`}
+                    >
+                      <span className="min-w-0 break-words">{f.title}</span>
+                      <span className="text-soft">{f.count}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex-1 min-w-0 md:border-l border-line">
+                  {quotePanel === 'add' && (
+                    <section className="px-5 md:px-8 py-6 bg-tint border-b border-line">
+                      <h2 className="font-serif text-[21px] font-semibold mb-4">{t.dashboard.addQuote}</h2>
+                      {books.length === 0 ? needBooksFirst : (
+                        <form onSubmit={handleAddQuote} className="space-y-4">
+                          <div>
+                            <label htmlFor="quote-text" className="label">{t.dashboard.quoteText}</label>
+                            <textarea
+                              id="quote-text"
+                              value={quoteText}
+                              onChange={e => setQuoteText(e.target.value)}
+                              rows={4}
+                              className="input font-serif text-[19px] leading-relaxed resize-y"
+                              autoFocus
+                              required
                             />
-                            <div className="flex-1 min-w-0 space-y-1.5">
-                              <textarea
-                                value={q.text}
-                                onChange={e => setUploadParsedQuotes(prev => prev.map(x => x.id === q.id ? { ...x, text: e.target.value } : x))}
-                                className="w-full text-sm text-stone-800 font-serif italic bg-transparent border-0 outline-none resize-none leading-relaxed focus:bg-stone-50 focus:px-2 focus:rounded-lg transition-all"
-                                rows={Math.max(2, Math.ceil(q.text.length / 80) + q.text.split('\n').length - 1)}
+                            <p className="text-base text-soft mt-1">{t.dashboard.lineBreakHint}</p>
+                          </div>
+                          <div className="flex flex-wrap gap-4">
+                            <div className="flex-[1_1_220px]">
+                              <label htmlFor="quote-book" className="label">{t.dashboard.book}</label>
+                              <BookCombobox
+                                id="quote-book"
+                                books={books}
+                                value={quoteBookId}
+                                onChange={setQuoteBookId}
+                                placeholder={t.dashboard.selectBook}
+                                noMatches={t.dashboard.noMatchingBooks}
+                                clearLabel={t.dashboard.clearSearch}
                               />
-                              {q.page && <p className="text-xs text-stone-400">p.{q.page}</p>}
+                            </div>
+                            <div className="flex-[0_1_220px]">
+                              <label htmlFor="quote-page" className="label">{t.dashboard.pageNumber}</label>
+                              <input id="quote-page" type="number" value={quotePage} onChange={e => setQuotePage(e.target.value)} className="input" />
                             </div>
                           </div>
-                        ))}
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={handleConfirmUpload}
-                          disabled={saving || uploadParsedQuotes.filter(q => q.selected).length === 0}
-                          className="btn-primary text-sm px-4 py-2"
-                        >
-                          {saving ? '...' : `${t.dashboard.importQuotes} ${uploadParsedQuotes.filter(q => q.selected).length}`}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { setUploadConfirming(false); setUploadParsedQuotes([]) }}
-                          className="text-sm text-stone-500 hover:text-stone-800 transition-colors"
-                        >{t.dashboard.cancel}</button>
-                      </div>
-                    </div>
-                  ) : (
-                    /* File picker step */
-                    <>
-                      <div className="mb-3">
-                        <BookCombobox
-                          books={books}
-                          value={uploadBookId}
-                          onChange={setUploadBookId}
-                          placeholder={`— ${t.dashboard.selectBook} —`}
-                        />
-                      </div>
-                      <label className={`block border-2 border-dashed rounded-xl p-6 text-center text-sm transition-colors ${
-                        uploadBookId && !uploadAiLoading
-                          ? 'border-stone-300 text-stone-500 cursor-pointer hover:border-stone-500'
-                          : 'border-stone-200 text-stone-300 cursor-not-allowed'
-                      }`}>
-                        {uploadAiLoading ? t.dashboard.parsingHighlights : t.dashboard.dragDrop}
-                        <input type="file" accept=".txt,.docx" onChange={handleUpload} className="hidden" disabled={!uploadBookId || uploadAiLoading} />
-                      </label>
-                      {uploadAiCount !== null && (
-                        <p className="text-sm text-emerald-600 mt-2">✓ {uploadAiCount} {t.dashboard.quotesImported}</p>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <button type="submit" disabled={saving || !quoteBookId} className="btn-primary">{t.dashboard.saveQuote}</button>
+                            <button type="button" onClick={() => setQuotePanel(null)} className="btn-secondary">{t.dashboard.close}</button>
+                            {quoteSaved && <span role="status" className="font-semibold text-success">{t.dashboard.quoteSaved}</span>}
+                          </div>
+                        </form>
                       )}
-                    </>
-                  )
-                ) : (
-                  <p className="text-sm text-stone-400">{t.dashboard.addBooksFirst}</p>
-                )}
-              </div>
-            )}
+                    </section>
+                  )}
 
-            {/* Add Quote Form */}
-            <form onSubmit={handleAddQuote} className="card mb-4 space-y-3">
-              <div>
-                <label className="text-xs font-medium text-stone-500 uppercase tracking-wide block mb-1.5">{t.dashboard.selectBook}</label>
-                <BookCombobox
-                  books={books}
-                  value={quoteBookId}
-                  onChange={setQuoteBookId}
-                  placeholder={`— ${t.dashboard.selectBook} —`}
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-stone-500 uppercase tracking-wide block mb-1.5">{t.dashboard.quoteText}</label>
-                <textarea value={quoteText} onChange={e => setQuoteText(e.target.value)} className="input min-h-[80px] resize-y" required />
-                <p className="text-xs text-stone-500 mt-1">{t.dashboard.lineBreakHint}</p>
-              </div>
-              <div>
-                <label className="text-xs font-medium text-stone-500 uppercase tracking-wide block mb-1.5">{t.dashboard.pageNumber}</label>
-                <input type="number" value={quotePage} onChange={e => setQuotePage(e.target.value)} className="input" />
-              </div>
-              <div className="flex items-center gap-3">
-                <button type="submit" disabled={saving || !quoteBookId} className="btn-primary text-sm px-4 py-2">
-                  {saving ? '...' : t.dashboard.save}
-                </button>
-                {quoteSaved && <span className="text-sm text-emerald-600 font-medium">✓ {t.dashboard.quoteSaved}</span>}
-              </div>
-            </form>
-
-            {/* Filter by book */}
-            {books.length > 0 && (
-              <div className="mb-4">
-                <BookCombobox
-                  books={books}
-                  value={quoteFilterBookId}
-                  onChange={setQuoteFilterBookId}
-                  placeholder={t.dashboard.allBooks}
-                />
-              </div>
-            )}
-
-            {quotes.length === 0 ? (
-              <div className="card text-center text-stone-400 py-12">{t.dashboard.noQuotes}</div>
-            ) : (
-              <div className="space-y-3">
-                {quotes.filter(q => !quoteFilterBookId || q.book_id === quoteFilterBookId).map(quote => (
-                  <div key={quote.id} className="card">
-                    {editingQuote?.id === quote.id ? (
-                      <div className="mb-3">
-                        <textarea
-                          value={editingQuote.text}
-                          onChange={e => setEditingQuote({ id: quote.id, text: e.target.value })}
-                          className="input font-serif leading-relaxed resize-y"
-                          rows={Math.max(4, Math.ceil(editingQuote.text.length / 70) + editingQuote.text.split('\n').length)}
-                          aria-label={t.dashboard.quoteText}
-                          autoFocus
-                        />
-                        <p className="text-xs text-stone-500 mt-1 mb-3">{t.dashboard.lineBreakHint}</p>
-                        {quoteEditError && <p className="text-xs text-red-600 mb-3">{quoteEditError}</p>}
-                        <div className="flex gap-2">
-                          <button onClick={handleSaveQuoteEdit} disabled={saving || !editingQuote.text.trim()} className="btn-primary text-sm px-4 py-2">
-                            {saving ? '...' : t.dashboard.save}
-                          </button>
-                          <button onClick={() => setEditingQuote(null)} className="btn-secondary text-sm px-4 py-2">{t.dashboard.cancel}</button>
+                  {quotePanel === 'import' && (
+                    <section className="px-5 md:px-8 py-6 bg-tint border-b border-line">
+                      <h2 className="font-serif text-[21px] font-semibold">{t.dashboard.importHighlights}</h2>
+                      <p className="text-soft mt-1 mb-4">{t.dashboard.uploadHighlightsHint}</p>
+                      {books.length === 0 ? needBooksFirst : uploadConfirming ? (
+                        /* Review step */
+                        <div>
+                          <div className="flex flex-wrap items-center justify-between gap-x-4 mb-2">
+                            <p className="font-semibold">
+                              {uploadParsedQuotes.length} {t.dashboard.quotesFound}, {t.dashboard.reviewBeforeImport}
+                            </p>
+                            <div className="flex gap-2">
+                              <button type="button" onClick={() => setUploadParsedQuotes(q => q.map(x => ({ ...x, selected: true })))} className="btn-quiet">{t.dashboard.selectAll}</button>
+                              <button type="button" onClick={() => setUploadParsedQuotes(q => q.map(x => ({ ...x, selected: false })))} className="btn-quiet">{t.dashboard.deselectAll}</button>
+                            </div>
+                          </div>
+                          <ul className="max-h-[32rem] overflow-y-auto mb-4 bg-white border border-edge rounded-lg divide-y divide-line">
+                            {uploadParsedQuotes.map((q, i) => (
+                              <li key={q.id} className="flex gap-3 p-3">
+                                <input
+                                  type="checkbox"
+                                  checked={q.selected}
+                                  onChange={() => setUploadParsedQuotes(prev => prev.map(x => x.id === q.id ? { ...x, selected: !x.selected } : x))}
+                                  aria-label={`${t.dashboard.importQuotes} ${i + 1}`}
+                                  className="mt-2 w-5 h-5 flex-shrink-0 accent-ink"
+                                />
+                                <div className="flex-1 min-w-0">
+                                  <textarea
+                                    value={q.text}
+                                    onChange={e => setUploadParsedQuotes(prev => prev.map(x => x.id === q.id ? { ...x, text: e.target.value } : x))}
+                                    aria-label={`${t.dashboard.quoteText} ${i + 1}`}
+                                    className={`w-full px-2 py-1 rounded bg-transparent font-serif text-lg leading-relaxed resize-y ${q.selected ? '' : 'text-soft line-through'}`}
+                                    rows={Math.max(2, Math.ceil(q.text.length / 60) + q.text.split('\n').length - 1)}
+                                  />
+                                  {q.page && <p className="px-2 text-base text-soft">{t.dashboard.pageShort} {q.page}</p>}
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                          <div className="flex flex-wrap gap-3">
+                            <button
+                              type="button"
+                              onClick={handleConfirmUpload}
+                              disabled={saving || uploadParsedQuotes.filter(q => q.selected).length === 0}
+                              className="btn-primary"
+                            >
+                              {t.dashboard.importQuotes} {t.dashboard.quoteTotal(uploadParsedQuotes.filter(q => q.selected).length)}
+                            </button>
+                            <button type="button" onClick={() => { setUploadConfirming(false); setUploadParsedQuotes([]) }} className="btn-secondary">{t.dashboard.cancel}</button>
+                          </div>
                         </div>
-                      </div>
+                      ) : (
+                        /* File picker step */
+                        <div className="space-y-4">
+                          <div>
+                            <label htmlFor="upload-book" className="label">{t.dashboard.book}</label>
+                            <BookCombobox
+                              id="upload-book"
+                              books={books}
+                              value={uploadBookId}
+                              onChange={setUploadBookId}
+                              placeholder={t.dashboard.selectBook}
+                              noMatches={t.dashboard.noMatchingBooks}
+                              clearLabel={t.dashboard.clearSearch}
+                            />
+                          </div>
+                          <label className={`block border-2 border-dashed rounded-lg p-6 text-center bg-white focus-within:outline focus-within:outline-[3px] focus-within:outline-[#2f6bde] ${
+                            uploadBookId && !uploadAiLoading ? 'border-edge cursor-pointer hover:border-ink' : 'border-line text-soft cursor-not-allowed'
+                          }`}>
+                            {uploadAiLoading ? t.dashboard.parsingHighlights : t.dashboard.dragDrop}
+                            <input type="file" accept=".txt,.docx" onChange={handleUpload} className="sr-only" disabled={!uploadBookId || uploadAiLoading} />
+                          </label>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <button type="button" onClick={() => setQuotePanel(null)} className="btn-secondary">{t.dashboard.close}</button>
+                            {uploadAiCount !== null && (
+                              <p role="status" className="font-semibold text-success">{uploadAiCount} {t.dashboard.quotesImported}</p>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </section>
+                  )}
+
+                  <div className="px-5 md:px-8 pb-6">
+                    {quotes.length === 0 ? (
+                      <p className="py-10 font-serif text-[21px]">{t.dashboard.noQuotes}</p>
                     ) : (
-                    <div className="flex gap-3">
-                      <p className="font-serif text-stone-800 italic leading-relaxed mb-3 flex-1 whitespace-pre-line">"{withLineBreaks(quote.text)}"</p>
-                      <button
-                        onClick={() => { setEditingQuote({ id: quote.id, text: withLineBreaks(quote.text) }); setQuoteEditError(''); setDeletingQuoteId(null) }}
-                        className="text-xs text-stone-500 hover:text-stone-800 transition-colors flex-shrink-0 self-start"
-                      >{t.dashboard.editEntry}</button>
-                      <button
-                        onClick={() => setDeletingQuoteId(deletingQuoteId === quote.id ? null : quote.id)}
-                        className="text-stone-300 hover:text-red-400 transition-colors flex-shrink-0 self-start text-base leading-none"
-                        aria-label="Remove quote"
-                      >✕</button>
-                    </div>
-                    )}
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs text-stone-400">
-                        {quote.books?.title}{quote.page_number ? ` · p.${quote.page_number}` : ''}
-                      </span>
-                      <span className="text-xs bg-stone-100 text-stone-500 px-2 py-0.5 rounded-full">
-                        {t.dashboard.source[quote.source as keyof typeof t.dashboard.source] || quote.source}
-                      </span>
-                    </div>
-                    {deletingQuoteId === quote.id && (
-                      <div className="mt-3 p-3 bg-red-50 border border-red-100 rounded-xl space-y-2">
-                        <p className="text-xs text-red-700">{t.dashboard.confirmDeleteQuote}</p>
-                        <div className="flex gap-2">
-                          <button onClick={() => handleDeleteQuote(quote.id)} className="text-xs px-3 py-1.5 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors">
-                            {t.dashboard.deleteQuote}
-                          </button>
-                          <button onClick={() => setDeletingQuoteId(null)} className="text-xs px-3 py-1.5 border border-stone-200 text-stone-600 rounded-lg hover:border-stone-400 transition-colors">
-                            {t.dashboard.cancel}
-                          </button>
-                        </div>
-                      </div>
+                      <>
+                        <p role="status" className="pt-5 text-soft">
+                          {t.dashboard.quoteSummary(shownCount, query, filterBook?.title ?? '')}
+                        </p>
+                        {shownCount === 0 && (
+                          <div className="py-8">
+                            <p className="font-serif text-[21px] mb-4">{t.dashboard.noQuoteMatches(query, filterBook?.title ?? '')}</p>
+                            <button onClick={() => goToQuotes('')} className="btn-secondary">{t.dashboard.showAllQuotes}</button>
+                          </div>
+                        )}
+                        {quoteGroups.map(book => (
+                          <section key={book.id} className="pt-6">
+                            <h2 className="mb-3.5 text-lg font-bold leading-snug">
+                              <Highlighted text={book.title} query={query} />{' '}
+                              {book.author && (
+                                <span className="font-normal text-soft">{t.dashboard.by} <Highlighted text={book.author} query={query} /></span>
+                              )}
+                            </h2>
+                            <ul>
+                              {matchingByBook.get(book.id)!.map(quote => (
+                                <li key={quote.id} className="border-t border-line pt-5 pb-2 md:pb-5">
+                                  {editingQuote?.id === quote.id ? (
+                                    <div>
+                                      <textarea
+                                        value={editingQuote.text}
+                                        onChange={e => setEditingQuote({ id: quote.id, text: e.target.value })}
+                                        className="input font-serif text-[19px] leading-relaxed resize-y"
+                                        rows={Math.max(4, Math.ceil(editingQuote.text.length / 60) + editingQuote.text.split('\n').length)}
+                                        aria-label={t.dashboard.quoteText}
+                                        autoFocus
+                                      />
+                                      <p className="text-base text-soft mt-1 mb-3">{t.dashboard.lineBreakHint}</p>
+                                      {quoteEditError && <p role="alert" className="error-note mb-3">{quoteEditError}</p>}
+                                      <div className="flex flex-wrap gap-3">
+                                        <button onClick={handleSaveQuoteEdit} disabled={saving || !editingQuote.text.trim()} className="btn-primary">{t.dashboard.saveQuote}</button>
+                                        <button onClick={() => setEditingQuote(null)} className="btn-secondary">{t.dashboard.cancel}</button>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-wrap md:flex-nowrap items-center md:items-start md:gap-5">
+                                      <p className="order-1 w-full md:order-2 md:w-auto md:flex-1 min-w-0 max-w-[62ch] font-serif text-[19px] md:text-xl !leading-[1.65] whitespace-pre-line break-words">
+                                        <Highlighted text={withLineBreaks(quote.text)} query={query} />
+                                      </p>
+                                      <span className="order-2 md:order-1 md:w-14 flex-shrink-0 md:pt-[5px] text-base text-soft">
+                                        {quote.page_number ? `${t.dashboard.pageShort} ${quote.page_number}` : ''}
+                                      </span>
+                                      <div className="order-3 ml-auto flex-shrink-0 flex md:-mt-1.5">
+                                        {deletingQuoteId === quote.id ? (
+                                          <>
+                                            <button onClick={() => handleDeleteQuote(quote.id)} className="btn-danger">{t.dashboard.deleteQuote}</button>
+                                            <button onClick={() => setDeletingQuoteId(null)} className="btn-quiet">{t.dashboard.keep}</button>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <button
+                                              onClick={() => { setEditingQuote({ id: quote.id, text: withLineBreaks(quote.text) }); setQuoteEditError(''); setDeletingQuoteId(null) }}
+                                              className="btn-quiet"
+                                            >{t.dashboard.editEntry}</button>
+                                            <button onClick={() => setDeletingQuoteId(quote.id)} className="btn-quiet">{t.dashboard.deleteQuote}</button>
+                                          </>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          </section>
+                        ))}
+                      </>
                     )}
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Settings Tab */}
-        {tab === 'settings' && (
-          <div>
-            <h2 className="font-serif text-xl font-bold text-stone-800 mb-4">{t.dashboard.settings}</h2>
-            <div className="card space-y-5 max-w-md">
-              <div>
-                <label className="text-xs font-medium text-stone-500 uppercase tracking-wide block mb-1.5">{t.dashboard.deliveryEmail}</label>
-                <input value={deliveryEmail} onChange={e => setDeliveryEmail(e.target.value)} className="input" type="email" />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-stone-500 uppercase tracking-wide block mb-3">{t.dashboard.frequency}</label>
-                <p className="text-xs text-stone-400 italic mb-2">Because I want this to be free, (and let&apos;s be real, I am cheap), quotes can only be delivered at 5pm Taiwan time.</p>
-                <div className="flex gap-2">
-                  {(['daily', 'weekly', 'monthly'] as const).map(f => (
-                    <button
-                      key={f}
-                      onClick={() => setFrequency(f)}
-                      className={`px-4 py-2 rounded-full text-sm font-medium transition-all border ${
-                        frequency === f ? 'bg-stone-900 text-white border-stone-900' : 'border-stone-200 text-stone-600 hover:border-stone-400'
-                      }`}
-                    >
-                      {t.dashboard[f]}
-                    </button>
-                  ))}
                 </div>
-              </div>
-              <div>
-                <label className="text-xs font-medium text-stone-500 uppercase tracking-wide block mb-3">{t.dashboard.quotesPerDrop}</label>
-                <div className="flex gap-2">
-                  {[1, 2, 3, 4, 5].map(n => (
-                    <button
-                      key={n}
-                      onClick={() => setQuoteCount(n)}
-                      className={`w-10 h-10 rounded-full text-sm font-medium transition-all border ${
-                        quoteCount === n ? 'bg-stone-900 text-white border-stone-900' : 'border-stone-200 text-stone-600 hover:border-stone-400'
-                      }`}
-                    >{n}</button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <label className="text-xs font-medium text-stone-500 uppercase tracking-wide block mb-1.5">{t.dashboard.language}</label>
-                <div className="flex gap-2">
-                  {(['en', 'zh'] as Language[]).map(l => (
-                    <button
-                      key={l}
-                      onClick={() => setLang(l)}
-                      className={`px-4 py-2 rounded-full text-sm font-medium transition-all border ${
-                        lang === l ? 'bg-stone-900 text-white border-stone-900' : 'border-stone-200 text-stone-600 hover:border-stone-400'
-                      }`}
-                    >
-                      {l === 'en' ? 'English' : '中文'}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="flex items-center justify-between py-1">
-                <div>
-                  <p className="text-sm font-medium text-stone-700">{t.dashboard.pauseEmails}</p>
-                  <p className="text-xs text-stone-400 mt-0.5">{t.dashboard.pauseEmailsHint}</p>
-                </div>
-                <button
-                  onClick={() => setPaused(p => !p)}
-                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors border-0 ${paused ? 'bg-stone-400' : 'bg-stone-900'}`}
-                  role="switch"
-                  aria-checked={paused}
-                >
-                  <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${paused ? 'translate-x-1' : 'translate-x-6'}`} />
-                </button>
-              </div>
-              {paused && (
-                <p className="text-xs text-amber-600 font-medium">{t.dashboard.emailsPaused}</p>
-              )}
-              <button onClick={handleSaveSettings} disabled={saving} className="btn-primary text-sm px-5 py-2.5">
-                {settingsSaved ? `✓ ${t.dashboard.settingsSaved}` : t.dashboard.saveSettings}
-              </button>
-              <div className="border-t border-stone-100 pt-5 space-y-3">
-                <div>
-                  <p className="text-sm font-medium text-stone-700">{t.dashboard.sendTestEmail}</p>
-                  <p className="text-xs text-stone-400 mt-0.5">{t.dashboard.testEmailHint}</p>
-                </div>
-                <button onClick={handleTestEmail} disabled={testingEmail} className="btn-secondary text-sm px-5 py-2.5">
-                  {testingEmail ? t.dashboard.sendingTest : t.dashboard.sendTestEmail}
-                </button>
-                {testEmailResult && (
-                  <p className={`text-sm ${testEmailResult.ok ? 'text-emerald-600' : 'text-red-500'}`}>
-                    {testEmailResult.ok ? '✓ ' : '✗ '}{testEmailResult.message}
-                  </p>
-                )}
               </div>
             </div>
-          </div>
+          </>
         )}
-      </div>
+
+        {/* Books */}
+        {tab === 'books' && (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+              <h1 className="page-title">{t.dashboard.navBooks}</h1>
+              <button onClick={() => openAddBook()} aria-expanded={showAddBook} className="btn-primary">{t.dashboard.addBook}</button>
+            </div>
+
+            <div className="panel">
+              {books.length > 0 && (
+                <div className="px-5 md:px-7 border-b-2 border-ink focus-within:bg-tint">
+                  <input
+                    value={bookSearch}
+                    onChange={e => setBookSearch(e.target.value)}
+                    placeholder={t.dashboard.findBook}
+                    aria-label={t.dashboard.findBook}
+                    autoComplete="off"
+                    className="w-full min-h-[64px] md:min-h-[76px] bg-transparent font-serif text-lg sm:text-xl md:text-2xl text-ellipsis focus-visible:outline-none"
+                  />
+                </div>
+              )}
+
+              {showAddBook && (
+                <section className="px-5 md:px-7 py-6 bg-tint border-b border-line">
+                  {!bookConfirmation ? (
+                    <form onSubmit={handleAddBook} className="space-y-4">
+                      <div className="flex flex-wrap gap-4">
+                        <div className="flex-[1_1_240px]">
+                          <label htmlFor="book-title" className="label">{t.dashboard.bookTitle}</label>
+                          <input id="book-title" value={bookTitle} onChange={e => setBookTitle(e.target.value)} className="input" autoFocus required />
+                        </div>
+                        <div className="flex-[1_1_240px]">
+                          <label htmlFor="book-author" className="label">{t.dashboard.bookAuthor}</label>
+                          <input id="book-author" value={bookAuthor} onChange={e => setBookAuthor(e.target.value)} className="input" />
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-3">
+                        <button type="submit" disabled={confirmingBook} className="btn-primary">
+                          {confirmingBook ? t.dashboard.confirmingBook : t.dashboard.addBook}
+                        </button>
+                        <button type="button" onClick={closeAddBook} className="btn-secondary">{t.dashboard.cancel}</button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div className="space-y-4">
+                      <p className="font-semibold">{bookConfirmation.found ? t.dashboard.bookFound : t.dashboard.bookNotFound}</p>
+                      <div className="flex gap-4">
+                        {bookConfirmation.cover_url && (
+                          <img src={bookConfirmation.cover_url} alt="" className="w-14 h-20 object-cover rounded flex-shrink-0" />
+                        )}
+                        <div>
+                          <p className="font-serif text-[21px] font-semibold leading-snug">{bookConfirmation.title}</p>
+                          {bookConfirmation.author && <p className="text-soft mt-0.5">{bookConfirmation.author}</p>}
+                          {bookConfirmation.description && <p className="mt-2 max-w-[62ch]">{bookConfirmation.description}</p>}
+                        </div>
+                      </div>
+                      {bookSaveError && <p role="alert" className="error-note">{bookSaveError}</p>}
+                      <div className="flex flex-wrap gap-3">
+                        <button onClick={handleConfirmBook} disabled={saving} className="btn-primary">{t.dashboard.confirmAdd}</button>
+                        <button onClick={() => { setBookConfirmation(null); setBookSaveError('') }} className="btn-secondary">{t.dashboard.editEntry}</button>
+                        <button onClick={closeAddBook} className="btn-secondary">{t.dashboard.cancel}</button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {books.length === 0 ? (
+                <p className="px-5 md:px-7 py-10 font-serif text-[21px]">{t.dashboard.noBooks}</p>
+              ) : shownBooks.length === 0 ? (
+                <div className="px-5 md:px-7 py-8">
+                  <p className="font-serif text-[21px] mb-4">{t.dashboard.bookNotInLibrary}</p>
+                  <button onClick={() => openAddBook(bookSearch.trim())} className="btn-primary">{t.dashboard.addNamedBook(bookSearch.trim())}</button>
+                </div>
+              ) : (
+                <ul className="px-5 md:px-7 divide-y divide-line">
+                  {shownBooks.map(book => (
+                    <li key={book.id} className="py-4">
+                      <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+                        {book.cover_url && <img src={book.cover_url} alt="" className="w-12 h-16 object-cover rounded flex-shrink-0" />}
+                        <div className="flex-[1_1_240px] min-w-0">
+                          <h2 className="font-serif text-[21px] font-semibold leading-snug"><Highlighted text={book.title} query={bookSearch} /></h2>
+                          {book.author && <p className="text-soft mt-0.5"><Highlighted text={book.author} query={bookSearch} /></p>}
+                        </div>
+                        <button onClick={() => goToQuotes(book.id)} className="min-h-[44px] underline underline-offset-4 hover:text-ink-hover">
+                          {t.dashboard.quoteTotal(quoteTotals.get(book.id) ?? 0)}
+                        </button>
+                        {deletingBookId !== book.id && (
+                          <button onClick={() => setDeletingBookId(book.id)} className="btn-quiet">{t.dashboard.deleteBook}</button>
+                        )}
+                      </div>
+                      {deletingBookId === book.id && (
+                        <div className="mt-3 error-note flex flex-wrap items-center gap-x-4">
+                          <p className="flex-[1_1_260px]">{t.dashboard.confirmDeleteBook}</p>
+                          <button onClick={() => handleDeleteBook(book.id)} className="btn-danger">{t.dashboard.deleteBook}</button>
+                          <button onClick={() => setDeletingBookId(null)} className="btn-quiet">{t.dashboard.keep}</button>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* Delivery */}
+        {tab === 'settings' && (
+          <>
+            <h1 className="page-title mb-6">{t.dashboard.navDelivery}</h1>
+            <div className="panel md:flex">
+              <div className="flex-[2] min-w-0 p-5 md:p-8 space-y-7">
+                <div className="max-w-[440px]">
+                  <label htmlFor="delivery-email" className="label">{t.dashboard.deliveryEmail}</label>
+                  <input id="delivery-email" value={deliveryEmail} onChange={e => setDeliveryEmail(e.target.value)} className="input" type="email" />
+                </div>
+                <div role="group" aria-labelledby="frequency-label">
+                  <p id="frequency-label" className="label">{t.dashboard.frequency}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {(['daily', 'weekly', 'monthly'] as const).map(f => (
+                      <button key={f} onClick={() => setFrequency(f)} aria-pressed={frequency === f} className={choiceClass(frequency === f)}>
+                        {t.dashboard[f]}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-2.5 max-w-[56ch] text-soft">{t.dashboard.freeDeliveryNote}</p>
+                </div>
+                <div role="group" aria-labelledby="count-label">
+                  <p id="count-label" className="label">{t.dashboard.quotesPerDrop}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {[1, 2, 3, 4, 5].map(n => (
+                      <button key={n} onClick={() => setQuoteCount(n)} aria-pressed={quoteCount === n} className={choiceClass(quoteCount === n)}>{n}</button>
+                    ))}
+                  </div>
+                </div>
+                <div role="group" aria-labelledby="language-label">
+                  <p id="language-label" className="label">{t.dashboard.language}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {(['en', 'zh'] as Language[]).map(l => (
+                      <button key={l} onClick={() => setLang(l)} aria-pressed={lang === l} className={choiceClass(lang === l)}>
+                        {l === 'en' ? 'English' : '中文'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {settingsError && <p role="alert" className="error-note">{settingsError}</p>}
+                <div className="flex flex-wrap items-center gap-3">
+                  <button onClick={handleSaveSettings} disabled={saving} className="btn-primary">{t.dashboard.saveSettings}</button>
+                  {settingsSaved && <span role="status" className="font-semibold text-success">{t.dashboard.settingsSaved}</span>}
+                </div>
+              </div>
+
+              <div className="flex-1 min-w-0 p-5 md:p-8 bg-tint space-y-9">
+                <section>
+                  <h2 className="font-serif text-[21px] font-semibold">{paused ? t.dashboard.emailsPaused : t.dashboard.emailsOn}</h2>
+                  <p className="mt-1 mb-4 text-soft">{paused ? t.dashboard.pauseEmailsHint : t.dashboard.emailsOnHint}</p>
+                  <button onClick={handleTogglePause} disabled={saving} className="btn-secondary">
+                    {paused ? t.dashboard.resumeEmails : t.dashboard.pauseEmails}
+                  </button>
+                </section>
+                <section>
+                  <h2 className="font-serif text-[21px] font-semibold">{t.dashboard.sendTestEmail}</h2>
+                  <p className="mt-1 mb-4 text-soft">{t.dashboard.testEmailHint}</p>
+                  <button onClick={handleTestEmail} disabled={testingEmail} className="btn-secondary">
+                    {testingEmail ? t.dashboard.sendingTest : t.dashboard.sendTestEmail}
+                  </button>
+                  {testEmailResult && (
+                    <p role="status" className={`mt-3 font-semibold ${testEmailResult.ok ? 'text-success' : 'text-danger'}`}>{testEmailResult.message}</p>
+                  )}
+                </section>
+              </div>
+            </div>
+          </>
+        )}
+      </main>
     </div>
   )
 }
