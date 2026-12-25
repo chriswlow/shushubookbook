@@ -30,6 +30,7 @@ export async function POST(req: Request) {
 Rules:
 - Include only the actual highlighted text passages, not metadata (book title, author, dates, chapter headers, timestamps)
 - Clean up export formatting artifacts (extra whitespace, leading/trailing quote marks added by the export) but preserve the original text exactly
+- Keep line breaks that are part of a passage (between paragraphs, lines of verse, list items or dialogue), written as \\n in the JSON. Join lines that only wrap in the middle of a sentence
 - Include the page number as a number if mentioned near the quote, otherwise use null
 - Skip any lines that are clearly structural metadata
 - Preserve non-English text exactly as-is

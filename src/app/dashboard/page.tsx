@@ -6,6 +6,8 @@ import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase'
 import { translations, type Language } from '@/lib/translations'
+import { extractDocxText } from '@/lib/docx-text'
+import { withLineBreaks } from '@/lib/quote-text'
 
 type Book = { id: string; title: string; author: string; cover_url?: string; created_at: string }
 type Quote = { id: string; text: string; page_number?: number; source: string; book_id: string; books?: { title: string } }
@@ -96,6 +98,8 @@ export default function DashboardPage() {
   const [uploadParsedQuotes, setUploadParsedQuotes] = useState<{ id: string; text: string; page: number | null; selected: boolean }[]>([])
   const [uploadConfirming, setUploadConfirming] = useState(false)
   const [deletingQuoteId, setDeletingQuoteId] = useState<string | null>(null)
+  const [editingQuote, setEditingQuote] = useState<{ id: string; text: string } | null>(null)
+  const [quoteEditError, setQuoteEditError] = useState('')
   const [saving, setSaving] = useState(false)
   const [bookConfirmation, setBookConfirmation] = useState<{ found: boolean; title: string; author: string; description: string; cover_url?: string } | null>(null)
   const [confirmingBook, setConfirmingBook] = useState(false)
@@ -201,11 +205,28 @@ export default function DashboardPage() {
     await fetchData(user.id)
   }
 
+  const handleSaveQuoteEdit = async () => {
+    if (!editingQuote || !editingQuote.text.trim()) return
+    setSaving(true)
+    setQuoteEditError('')
+    const { error } = await supabase.from('quotes')
+      .update({ text: withLineBreaks(editingQuote.text) })
+      .eq('id', editingQuote.id)
+    if (error) {
+      setQuoteEditError(error.message)
+      setSaving(false)
+      return
+    }
+    await fetchData(user.id)
+    setEditingQuote(null)
+    setSaving(false)
+  }
+
   const handleAddQuote = async (e: React.FormEvent) => {
     e.preventDefault()
     setSaving(true)
     await supabase.from('quotes').insert({
-      text: quoteText,
+      text: withLineBreaks(quoteText),
       page_number: quotePage ? parseInt(quotePage) : null,
       book_id: quoteBookId,
       user_id: user.id,
@@ -270,9 +291,7 @@ export default function DashboardPage() {
 
     let text: string
     if (file.name.endsWith('.docx')) {
-      const mammoth = (await import('mammoth')).default
-      const result = await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })
-      text = result.value
+      text = await extractDocxText({ arrayBuffer: await file.arrayBuffer() })
     } else {
       text = await file.text()
     }
@@ -306,7 +325,7 @@ export default function DashboardPage() {
     if (toSave.length === 0) return
     setSaving(true)
     await supabase.from('quotes').insert(toSave.map(q => ({
-      text: q.text.trim(),
+      text: withLineBreaks(q.text),
       page_number: q.page,
       user_id: user.id,
       book_id: uploadBookId,
@@ -525,7 +544,7 @@ export default function DashboardPage() {
                                 value={q.text}
                                 onChange={e => setUploadParsedQuotes(prev => prev.map(x => x.id === q.id ? { ...x, text: e.target.value } : x))}
                                 className="w-full text-sm text-stone-800 font-serif italic bg-transparent border-0 outline-none resize-none leading-relaxed focus:bg-stone-50 focus:px-2 focus:rounded-lg transition-all"
-                                rows={Math.max(2, Math.ceil(q.text.length / 80))}
+                                rows={Math.max(2, Math.ceil(q.text.length / 80) + q.text.split('\n').length - 1)}
                               />
                               {q.page && <p className="text-xs text-stone-400">p.{q.page}</p>}
                             </div>
@@ -591,7 +610,8 @@ export default function DashboardPage() {
               </div>
               <div>
                 <label className="text-xs font-medium text-stone-500 uppercase tracking-wide block mb-1.5">{t.dashboard.quoteText}</label>
-                <textarea value={quoteText} onChange={e => setQuoteText(e.target.value)} className="input min-h-[80px] resize-none" required />
+                <textarea value={quoteText} onChange={e => setQuoteText(e.target.value)} className="input min-h-[80px] resize-y" required />
+                <p className="text-xs text-stone-500 mt-1">{t.dashboard.lineBreakHint}</p>
               </div>
               <div>
                 <label className="text-xs font-medium text-stone-500 uppercase tracking-wide block mb-1.5">{t.dashboard.pageNumber}</label>
@@ -623,14 +643,39 @@ export default function DashboardPage() {
               <div className="space-y-3">
                 {quotes.filter(q => !quoteFilterBookId || q.book_id === quoteFilterBookId).map(quote => (
                   <div key={quote.id} className="card">
-                    <div className="flex gap-2">
-                      <p className="font-serif text-stone-800 italic leading-relaxed mb-3 flex-1">"{quote.text}"</p>
+                    {editingQuote?.id === quote.id ? (
+                      <div className="mb-3">
+                        <textarea
+                          value={editingQuote.text}
+                          onChange={e => setEditingQuote({ id: quote.id, text: e.target.value })}
+                          className="input font-serif leading-relaxed resize-y"
+                          rows={Math.max(4, Math.ceil(editingQuote.text.length / 70) + editingQuote.text.split('\n').length)}
+                          aria-label={t.dashboard.quoteText}
+                          autoFocus
+                        />
+                        <p className="text-xs text-stone-500 mt-1 mb-3">{t.dashboard.lineBreakHint}</p>
+                        {quoteEditError && <p className="text-xs text-red-600 mb-3">{quoteEditError}</p>}
+                        <div className="flex gap-2">
+                          <button onClick={handleSaveQuoteEdit} disabled={saving || !editingQuote.text.trim()} className="btn-primary text-sm px-4 py-2">
+                            {saving ? '...' : t.dashboard.save}
+                          </button>
+                          <button onClick={() => setEditingQuote(null)} className="btn-secondary text-sm px-4 py-2">{t.dashboard.cancel}</button>
+                        </div>
+                      </div>
+                    ) : (
+                    <div className="flex gap-3">
+                      <p className="font-serif text-stone-800 italic leading-relaxed mb-3 flex-1 whitespace-pre-line">"{withLineBreaks(quote.text)}"</p>
+                      <button
+                        onClick={() => { setEditingQuote({ id: quote.id, text: withLineBreaks(quote.text) }); setQuoteEditError(''); setDeletingQuoteId(null) }}
+                        className="text-xs text-stone-500 hover:text-stone-800 transition-colors flex-shrink-0 self-start"
+                      >{t.dashboard.editEntry}</button>
                       <button
                         onClick={() => setDeletingQuoteId(deletingQuoteId === quote.id ? null : quote.id)}
                         className="text-stone-300 hover:text-red-400 transition-colors flex-shrink-0 self-start text-base leading-none"
                         aria-label="Remove quote"
                       >✕</button>
                     </div>
+                    )}
                     <div className="flex items-center justify-between">
                       <span className="text-xs text-stone-400">
                         {quote.books?.title}{quote.page_number ? ` · p.${quote.page_number}` : ''}

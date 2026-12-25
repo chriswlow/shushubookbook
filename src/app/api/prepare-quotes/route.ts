@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import Anthropic from '@anthropic-ai/sdk'
+import { escapeHtml, quoteKey, quoteToHtml } from '@/lib/quote-text'
 
 export const dynamic = 'force-dynamic'
 
@@ -75,9 +76,11 @@ export async function GET(req: Request) {
     // as recently sent.
     const nowMs = Date.now()
     const HOUR_MS = 60 * 60 * 1000
+    // Matched by key so that adding line breaks to a quote doesn't make it look unsent.
+    const recentPersonalKeys = recentPersonalTexts.map(quoteKey)
     const lastSentMs = (q: any): number => {
       if (q.last_sent_at) return Date.parse(q.last_sent_at)
-      const idx = recentPersonalTexts.indexOf(q.text)
+      const idx = recentPersonalKeys.indexOf(quoteKey(q.text))
       if (idx >= 0) return nowMs - (idx + 1) * HOUR_MS
       return -Infinity // never sent: highest priority
     }
@@ -138,8 +141,8 @@ export async function GET(req: Request) {
 
     const userQuotesText = personalQuotesToInclude.length > 0
       ? isZh
-        ? `用戶的個人畫線（請全部收錄，逐字引用）：\n${personalQuotesToInclude.map((q: any) => `- "${q.text}" (出自：${(q.books as any)?.title}${(q.books as any)?.author ? `，作者：${(q.books as any)?.author}` : ''})`).join('\n')}`
-        : `User's personal highlights (include all of these verbatim):\n${personalQuotesToInclude.map((q: any) => `- "${q.text}" (from: ${(q.books as any)?.title}${(q.books as any)?.author ? ` by ${(q.books as any)?.author}` : ''})`).join('\n')}`
+        ? `用戶的個人畫線（請全部收錄，逐字引用）：\n${personalQuotesToInclude.map((q: any) => `- ${JSON.stringify(q.text)} (出自：${(q.books as any)?.title}${(q.books as any)?.author ? `，作者：${(q.books as any)?.author}` : ''})`).join('\n')}`
+        : `User's personal highlights (include all of these verbatim):\n${personalQuotesToInclude.map((q: any) => `- ${JSON.stringify(q.text)} (from: ${(q.books as any)?.title}${(q.books as any)?.author ? ` by ${(q.books as any)?.author}` : ''})`).join('\n')}`
       : ''
 
     const avoidSection = recentTexts.length > 0
@@ -247,14 +250,12 @@ Return ONLY valid JSON:
       source: 'personal',
     }))
 
-    // Normalise text so near-identical repeats (smart quotes / whitespace /
+    // Compare by key so near-identical repeats (smart quotes / whitespace /
     // casing drift from web search) are still caught by the recent-quote filter.
-    const normalize = (t: string) =>
-      (t || '').toLowerCase().replace(/[“”„‟"'‘’`]/g, '').replace(/\s+/g, ' ').trim()
-    const recentNormSet = new Set(recentTexts.map(normalize))
+    const recentNormSet = new Set(recentTexts.map(quoteKey))
     const aiQuotes = quotesToSend
       .filter((q: any) => q.source === 'ai')
-      .filter((q: any) => !recentNormSet.has(normalize(q.text)))
+      .filter((q: any) => !recentNormSet.has(quoteKey(q.text)))
 
     // Last-resort fallback: stale highlights from books whose quotes were all
     // recently sent. Only used to top up if fresh personal + AI search didn't
@@ -316,9 +317,9 @@ Return ONLY valid JSON:
 
     ${quotesToSend.map(q => `
     <div class="quote-block">
-      <div class="quote-text">"${q.text}"</div>
+      <div class="quote-text">"${quoteToHtml(q.text)}"</div>
       <div class="quote-meta">
-        <span>— ${q.author ? q.author + ', ' : ''}<em>${q.book}</em></span>
+        <span>— ${q.author ? escapeHtml(q.author) + ', ' : ''}<em>${escapeHtml(q.book)}</em></span>
         ${q.source === 'personal' ? `<span class="source-badge">${isZh ? '我的畫線' : 'My highlight'}</span>` : ''}
       </div>
     </div>`).join('')}
@@ -333,8 +334,8 @@ Return ONLY valid JSON:
     ${recommendation ? `
     <div class="rec-block">
       <div class="rec-label">${isZh ? 'ShuDrop 為你推薦' : 'ShuDrop suggests'}</div>
-      <div class="rec-title"><em>${recommendation.title}</em>${recommendation.author ? ` — ${recommendation.author}` : ''}</div>
-      <div class="rec-reason">${recommendation.reason}</div>
+      <div class="rec-title"><em>${escapeHtml(recommendation.title)}</em>${recommendation.author ? ` — ${escapeHtml(recommendation.author)}` : ''}</div>
+      <div class="rec-reason">${escapeHtml(recommendation.reason)}</div>
     </div>` : ''}
 
     <div class="footer">

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import Anthropic from '@anthropic-ai/sdk'
+import { escapeHtml, quoteKey, quoteToHtml } from '@/lib/quote-text'
 import nodemailer from 'nodemailer'
 
 export async function POST(req: Request) {
@@ -50,7 +51,7 @@ export async function POST(req: Request) {
 
   const bookListText = books.map((b: any) => `${b.title}${b.author ? ` by ${b.author}` : ''}`).join(', ')
   const userQuotesText = quotes && quotes.length > 0
-    ? `User's personal highlights:\n${quotes.map((q: any) => `- "${q.text}" (from: ${q.books?.title})`).join('\n')}`
+    ? `User's personal highlights:\n${quotes.map((q: any) => `- ${JSON.stringify(q.text)} (from: ${q.books?.title})`).join('\n')}`
     : ''
 
   const prompt = isZh
@@ -89,7 +90,9 @@ Return ONLY valid JSON:
     if (content.type === 'text') {
       const clean = content.text.replace(/```json|```/g, '').trim()
       const parsed = JSON.parse(clean)
-      quotesToSend = parsed.quotes || []
+      // The AI may drop line breaks when it echoes a highlight, so use the saved text.
+      const savedTexts = new Map((quotes || []).map((q: any) => [quoteKey(q.text), q.text]))
+      quotesToSend = (parsed.quotes || []).map((q: any) => ({ ...q, text: savedTexts.get(quoteKey(q.text)) ?? q.text }))
       recommendation = parsed.recommendation || null
     }
   } catch (err) {
@@ -137,9 +140,9 @@ Return ONLY valid JSON:
 
     ${quotesToSend.map((q: any) => `
     <div class="quote-block">
-      <div class="quote-text">"${q.text}"</div>
+      <div class="quote-text">"${quoteToHtml(q.text)}"</div>
       <div class="quote-meta">
-        <span>— ${q.author ? q.author + ', ' : ''}<em>${q.book}</em></span>
+        <span>— ${q.author ? escapeHtml(q.author) + ', ' : ''}<em>${escapeHtml(q.book)}</em></span>
         ${q.source === 'personal' ? `<span class="source-badge">${isZh ? '我的畫線' : 'My highlight'}</span>` : ''}
       </div>
     </div>`).join('')}
@@ -154,8 +157,8 @@ Return ONLY valid JSON:
     ${recommendation ? `
     <div class="rec-block">
       <div class="rec-label">${isZh ? 'ShuDrop 為你推薦' : 'ShuDrop suggests'}</div>
-      <div class="rec-title"><em>${recommendation.title}</em>${recommendation.author ? ` — ${recommendation.author}` : ''}</div>
-      <div class="rec-reason">${recommendation.reason}</div>
+      <div class="rec-title"><em>${escapeHtml(recommendation.title)}</em>${recommendation.author ? ` — ${escapeHtml(recommendation.author)}` : ''}</div>
+      <div class="rec-reason">${escapeHtml(recommendation.reason)}</div>
     </div>` : ''}
 
     <div class="footer">
