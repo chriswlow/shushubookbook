@@ -2,16 +2,17 @@
 
 export const dynamic = 'force-dynamic'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase'
 import { translations, type Language } from '@/lib/translations'
 import { extractDocxText } from '@/lib/docx-text'
 import { withLineBreaks } from '@/lib/quote-text'
 import { matchesQuery, highlightParts } from '@/lib/search'
+import { BookCover } from './book-cover'
 import { HighlightReview, PlayBooksImport } from './play-books'
 
-type Book = { id: string; title: string; author: string; cover_url?: string; created_at: string }
+type Book = { id: string; title: string; author: string; cover_url?: string | null; created_at: string }
 type Quote = { id: string; text: string; page_number?: number; source: string; book_id: string; books?: { title: string } }
 type Tab = 'books' | 'quotes' | 'settings'
 
@@ -68,10 +69,13 @@ function BookCombobox({ id, books, value, onChange, placeholder, noMatches, clea
               key={book.id}
               type="button"
               onMouseDown={() => { onChange(book.id); setSearch(''); setOpen(false) }}
-              className="w-full min-h-[44px] text-left px-3.5 py-2.5 hover:bg-tint border-b border-line last:border-0"
+              className="w-full min-h-[44px] flex items-center gap-3 text-left px-3.5 py-2 hover:bg-tint border-b border-line last:border-0"
             >
-              <span className="font-semibold">{book.title}</span>
-              {book.author && <span className="text-base text-soft ml-2">{book.author}</span>}
+              <BookCover title={book.title} url={book.cover_url} size="sm" />
+              <span className="min-w-0">
+                <span className="font-semibold">{book.title}</span>
+                {book.author && <span className="text-base text-soft ml-2">{book.author}</span>}
+              </span>
             </button>
           ))}
           {filtered.length === 0 && (
@@ -129,7 +133,7 @@ export default function DashboardPage() {
   const [editingQuote, setEditingQuote] = useState<{ id: string; text: string } | null>(null)
   const [quoteEditError, setQuoteEditError] = useState('')
   const [saving, setSaving] = useState(false)
-  const [bookConfirmation, setBookConfirmation] = useState<{ found: boolean; title: string; author: string; description: string; cover_url?: string } | null>(null)
+  const [bookConfirmation, setBookConfirmation] = useState<{ found: boolean; title: string; author: string; description: string; cover_url?: string | null } | null>(null)
   const [confirmingBook, setConfirmingBook] = useState(false)
   const [bookSaveError, setBookSaveError] = useState('')
   const [deletingBookId, setDeletingBookId] = useState<string | null>(null)
@@ -197,6 +201,28 @@ export default function DashboardPage() {
     })
   }, [router, supabase, fetchData])
 
+  // Looks up covers for books that have none yet, whichever way they were added.
+  const coverLookups = useRef(new Set<string>())
+  useEffect(() => {
+    const missing = books.filter(b => b.cover_url == null && !coverLookups.current.has(b.id)).map(b => b.id)
+    if (missing.length === 0) return
+    missing.forEach(id => coverLookups.current.add(id))
+    const lookUp = async () => {
+      for (let i = 0; i < missing.length; i += 8) {
+        const { data: { session } } = await supabase.auth.getSession()
+        const res = await fetch('/api/book-covers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
+          body: JSON.stringify({ bookIds: missing.slice(i, i + 8) }),
+        })
+        if (!res.ok) return
+        const { covers } = await res.json()
+        setBooks(current => current.map(b => covers[b.id] === undefined ? b : { ...b, cover_url: covers[b.id] }))
+      }
+    }
+    lookUp().catch(err => console.error('Cover lookup failed:', err))
+  }, [books, supabase])
+
   const handleAddBook = async (e: React.FormEvent) => {
     e.preventDefault()
     setConfirmingBook(true)
@@ -225,6 +251,7 @@ export default function DashboardPage() {
     const { error } = await supabase.from('books').insert({
       title: bookConfirmation!.title,
       author: bookConfirmation!.author,
+      cover_url: bookConfirmation!.cover_url ?? null,
       user_id: user.id,
     })
     if (error) {
@@ -724,12 +751,15 @@ export default function DashboardPage() {
                         )}
                         {quoteGroups.map(book => (
                           <section key={book.id} className="pt-6">
-                            <h2 className="mb-3.5 text-lg font-bold leading-snug">
-                              <Highlighted text={book.title} query={query} />{' '}
-                              {book.author && (
-                                <span className="font-normal text-soft">{t.dashboard.by} <Highlighted text={book.author} query={query} /></span>
-                              )}
-                            </h2>
+                            <div className="mb-4 flex items-center gap-4">
+                              <BookCover title={book.title} url={book.cover_url} />
+                              <h2 className="min-w-0 text-lg font-bold leading-snug">
+                                <Highlighted text={book.title} query={query} />{' '}
+                                {book.author && (
+                                  <span className="font-normal text-soft">{t.dashboard.by} <Highlighted text={book.author} query={query} /></span>
+                                )}
+                              </h2>
+                            </div>
                             <ul>
                               {matchingByBook.get(book.id)!.map(quote => (
                                 <li key={quote.id} className="border-t border-line pt-5 pb-2 md:pb-5">
@@ -837,9 +867,7 @@ export default function DashboardPage() {
                     <div className="space-y-4">
                       <p className="font-semibold">{bookConfirmation.found ? t.dashboard.bookFound : t.dashboard.bookNotFound}</p>
                       <div className="flex gap-4">
-                        {bookConfirmation.cover_url && (
-                          <img src={bookConfirmation.cover_url} alt="" className="w-14 h-20 object-cover rounded flex-shrink-0" />
-                        )}
+                        <BookCover title={bookConfirmation.title} url={bookConfirmation.cover_url} size="lg" />
                         <div>
                           <p className="font-serif text-[21px] font-semibold leading-snug">{bookConfirmation.title}</p>
                           {bookConfirmation.author && <p className="text-soft mt-0.5">{bookConfirmation.author}</p>}
@@ -869,8 +897,8 @@ export default function DashboardPage() {
                   {shownBooks.map(book => (
                     <li key={book.id} className="py-4">
                       <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
-                        {book.cover_url && <img src={book.cover_url} alt="" className="w-12 h-16 object-cover rounded flex-shrink-0" />}
-                        <div className="flex-[1_1_240px] min-w-0">
+                        <BookCover title={book.title} url={book.cover_url} />
+                        <div className="flex-[1_1_180px] min-w-0">
                           <h2 className="font-serif text-[21px] font-semibold leading-snug"><Highlighted text={book.title} query={bookSearch} /></h2>
                           {book.author && <p className="text-soft mt-0.5"><Highlighted text={book.author} query={bookSearch} /></p>}
                         </div>

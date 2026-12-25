@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import Anthropic from '@anthropic-ai/sdk'
+import { findCover } from '@/lib/book-cover'
 
 export async function POST(req: Request) {
   const { title, author, lang } = await req.json()
@@ -37,21 +38,15 @@ If not found or unsure, return: {"found": false, "title": "${title}", "author": 
       const clean = content.text.replace(/```json|```/g, '').trim()
       const parsed = JSON.parse(clean)
 
-      // Fetch book cover from Google Books (best-effort, no API key needed)
-      let cover_url = ''
-      try {
-        const q = encodeURIComponent(`intitle:${parsed.title}${parsed.author ? `+inauthor:${parsed.author}` : ''}`)
-        const gbRes = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${q}&maxResults=1&fields=items/volumeInfo/imageLinks`)
-        const gbData = await gbRes.json()
-        const thumbnail = gbData?.items?.[0]?.volumeInfo?.imageLinks?.thumbnail
-        if (thumbnail) cover_url = thumbnail.replace('http://', 'https://')
-      } catch { /* cover is optional */ }
-
+      // Don't hold up adding the book for a slow lookup: the dashboard tries again.
+      const cover_url = parsed.found
+        ? await Promise.race([findCover(parsed.title, parsed.author), new Promise<null>(resolve => setTimeout(resolve, 4000, null))])
+        : null
       return NextResponse.json({ ...parsed, cover_url })
     }
   } catch (err) {
     console.error('Claude error:', err)
   }
 
-  return NextResponse.json({ found: false, title, author: author || '', description: '', cover_url: '' })
+  return NextResponse.json({ found: false, title, author: author || '', description: '', cover_url: null })
 }
