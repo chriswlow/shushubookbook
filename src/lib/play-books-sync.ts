@@ -1,5 +1,6 @@
 import { createHash } from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { authorFits, sameFullTitle, sameMainTitle } from '@/lib/book-match'
 import { DriveError, downloadDocx, readFolder, type DriveDoc } from '@/lib/google-drive'
 import { parsePlayNotes, readDocxLines } from '@/lib/play-books-notes'
 import { findProblem, formatQuotes, type ReviewReason } from '@/lib/quote-checks'
@@ -25,25 +26,11 @@ const must = <T>({ data, error }: { data: T; error: { message: string } | null }
 
 export const syncErrorFor = (err: unknown): SyncError => err instanceof DriveError ? err.reason : 'google'
 
-// "Think Again" and "Think Again: The Power of Knowing What You Don't Know"
-// are the same book, unless the authors differ. Play Books can write a comma
-// where the subtitle starts, as in "Roll the Calls, A Memoir".
 export function findBook(books: Book[], title: string, author: string): Book | undefined {
-  const mainTitle = (t: string) => looseKey(t.split(/[:：,，(（]| [-–—] /)[0])
-  const words = (a: string | null) => (a || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 1)
-  const authorFits = (b: Book) => {
-    const known = words(b.author)
-    const given = words(author)
-    return known.length === 0 || given.length === 0 || given.some(w => known.includes(w))
-  }
-  const candidates = books.filter(authorFits)
-  const exact = candidates.find(b => looseKey(b.title) === looseKey(title))
+  const candidates = books.filter(b => authorFits(b.author, author))
+  const exact = candidates.find(b => sameFullTitle(b.title, title))
   if (exact) return exact
-  const sameMain = candidates.filter(b => {
-    if (mainTitle(b.title) !== mainTitle(title)) return false
-    // Two different subtitles are two different books, such as volumes of a series.
-    return looseKey(b.title) === mainTitle(b.title) || looseKey(title) === mainTitle(title)
-  })
+  const sameMain = candidates.filter(b => sameMainTitle(b.title, title))
   return sameMain.length === 1 ? sameMain[0] : undefined
 }
 

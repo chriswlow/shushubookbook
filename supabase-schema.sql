@@ -57,6 +57,8 @@ alter table user_settings add column if not exists prepared_quote_texts text[] d
 alter table user_settings add column if not exists recent_personal_quote_texts text[] default '{}';
 alter table user_settings add column if not exists prepared_personal_quote_texts text[] default '{}';
 alter table quotes add column if not exists last_sent_at timestamptz;
+-- null: not looked up yet, '': no cover found
+alter table books add column if not exists cover_url text;
 
 -- Automatic Google Play Books import
 create table if not exists play_books_connections (
