@@ -2,7 +2,8 @@ import { createHash } from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { DriveError, downloadDocx, driveToken, getFolder, listDocs } from '@/lib/google-drive'
 import { parsePlayNotes, readDocxLines } from '@/lib/play-books-notes'
-import { findProblem, formatQuotes, looseKey, type ReviewReason } from '@/lib/quote-checks'
+import { findProblem, formatQuotes, type ReviewReason } from '@/lib/quote-checks'
+import { keysOverlap, looseKey } from '@/lib/quote-text'
 
 export type SyncError = 'not_shared' | 'not_folder' | 'google'
 export type SyncResult = {
@@ -98,7 +99,7 @@ async function syncDoc(supabase: SupabaseClient, userId: string, token: string, 
   const items: { item_key: string; status: 'imported' | 'review'; reason: ReviewReason | null; text: string; page_number: number | null; isNew: boolean }[] =
     entries.map(([key, h], i) => {
       const alreadySaved = savedKeys.includes(key)
-      const overlaps = savedKeys.some(k => k.length >= 20 && key.length >= 20 && (k.includes(key) || key.includes(k)))
+      const overlaps = savedKeys.some(k => keysOverlap(k, key))
       const reason = alreadySaved ? null : h.unsure ? 'unsure' : overlaps ? 'similar' : findProblem(texts[i])
       return { item_key: itemKey(key), status: reason ? 'review' : 'imported', reason, text: texts[i], page_number: h.page, isNew: !alreadySaved }
     })

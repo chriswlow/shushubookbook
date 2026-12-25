@@ -1,8 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
-import { withLineBreaks } from '@/lib/quote-text'
-
-// Letters and digits only, so the same passage matches however it was cleaned up.
-export const looseKey = (text: string) => (text || '').toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '')
+import { looseKey, withLineBreaks } from '@/lib/quote-text'
 
 const withoutSpaces = (text: string) => text.replace(/\s+/g, '')
 

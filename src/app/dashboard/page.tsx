@@ -124,6 +124,7 @@ export default function DashboardPage() {
   const [uploadParsedQuotes, setUploadParsedQuotes] = useState<{ id: string; text: string; page: number | null; selected: boolean }[]>([])
   const [uploadConfirming, setUploadConfirming] = useState(false)
   const [reviewRefresh, setReviewRefresh] = useState(0)
+  const [attentionCount, setAttentionCount] = useState(0)
   const [deletingQuoteId, setDeletingQuoteId] = useState<string | null>(null)
   const [editingQuote, setEditingQuote] = useState<{ id: string; text: string } | null>(null)
   const [quoteEditError, setQuoteEditError] = useState('')
@@ -159,11 +160,14 @@ export default function DashboardPage() {
   }, [supabase])
 
   const fetchData = useCallback(async (userId: string) => {
-    const [{ data: booksData }, quotesData, { data: settingsData }] = await Promise.all([
+    const [{ data: booksData }, quotesData, { data: settingsData }, { count: toReview }] = await Promise.all([
       supabase.from('books').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
       fetchAllQuotes(userId),
       supabase.from('user_settings').select('*').eq('user_id', userId).single(),
+      supabase.from('play_books_items').select('id', { count: 'exact', head: true })
+        .eq('user_id', userId).eq('status', 'review').not('book_id', 'is', null),
     ])
+    setAttentionCount(toReview ?? 0)
     if (booksData) setBooks(booksData)
     if (quotesData) setQuotes(quotesData)
     if (settingsData) {
@@ -476,6 +480,12 @@ export default function DashboardPage() {
               className={`min-h-[44px] border-b-[3px] ${tab === id ? 'border-ink font-bold' : 'border-transparent hover:border-edge'}`}
             >
               {label}
+              {id === 'quotes' && attentionCount > 0 && (
+                <span
+                  aria-label={t.dashboard.playBooks.attentionCount(attentionCount)}
+                  className="ml-2 inline-block min-w-[24px] px-1.5 rounded-full bg-danger text-white text-sm font-bold leading-6 text-center"
+                >{attentionCount}</span>
+              )}
             </button>
           ))}
         </nav>
@@ -511,6 +521,7 @@ export default function DashboardPage() {
             <HighlightReview
               supabase={supabase}
               userId={user.id}
+              quotes={quotes}
               t={t.dashboard.playBooks}
               pageLabel={t.dashboard.pageShort}
               quoteLabel={t.dashboard.quoteText}

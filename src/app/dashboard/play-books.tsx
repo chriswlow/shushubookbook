@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Language, Translations } from '@/lib/translations'
-import { withLineBreaks } from '@/lib/quote-text'
+import { keysOverlap, looseKey, withLineBreaks } from '@/lib/quote-text'
 import type { SyncResult } from '@/lib/play-books-sync'
 
 type Labels = Translations['dashboard']['playBooks']
@@ -160,7 +160,7 @@ export function PlayBooksImport({ supabase, t, lang, onChange }: {
       {result && !error && (
         <div role="status" className="mt-4">
           <p className="font-semibold text-success">{t.result(result.imported, result.booksAdded.length, result.bookmarksSkipped)}</p>
-          {result.toReview > 0 && <p>{t.reviewTitle(result.toReview)}</p>}
+          {result.toReview > 0 && <p>{t.attentionCount(result.toReview)}</p>}
           {result.unreadable.length > 0 && <p className="text-danger">{t.unreadable(result.unreadable.join(', '))}</p>}
         </div>
       )}
@@ -170,9 +170,10 @@ export function PlayBooksImport({ supabase, t, lang, onChange }: {
 
 // Imported highlights that looked wrong. Nothing here is saved as a quote or
 // emailed until the user keeps it.
-export function HighlightReview({ supabase, userId, t, pageLabel, quoteLabel, refresh, onChange }: {
+export function HighlightReview({ supabase, userId, quotes, t, pageLabel, quoteLabel, refresh, onChange }: {
   supabase: SupabaseClient
   userId: string
+  quotes: { book_id: string; text: string }[]
   t: Labels
   pageLabel: string
   quoteLabel: string
@@ -210,16 +211,25 @@ export function HighlightReview({ supabase, userId, t, pageLabel, quoteLabel, re
     if (failed) setError(failed.message)
     else {
       setItems(prev => prev.filter(x => x.id !== item.id))
-      if (keep) await onChange()
+      await onChange()
     }
     setSavingId(null)
   }
 
+  const savedOverlap = (item: ReviewItem) => {
+    if (item.reason !== 'similar') return undefined
+    const key = looseKey(item.text)
+    return quotes.find(q => q.book_id === item.book_id && keysOverlap(looseKey(q.text), key))?.text
+  }
+
   return (
-    <section className="panel mb-6">
-      <div className="px-5 md:px-7 py-4 border-b border-line bg-tint">
-        <h2 className="font-serif text-[21px] font-semibold">{t.reviewTitle(items.length)}</h2>
-        <p className="text-soft">{t.reviewHint}</p>
+    <section aria-labelledby="attention-title" className="panel mb-8">
+      <div className="px-5 md:px-7 py-4 bg-ink text-white">
+        <h2 id="attention-title" className="font-serif text-2xl font-semibold flex items-center gap-3">
+          {t.attention}
+          <span className="min-w-[30px] px-2 rounded-full bg-white text-ink font-sans text-base font-bold leading-[30px] text-center">{items.length}</span>
+        </h2>
+        <p className="mt-1 max-w-[70ch]">{t.reviewHint}</p>
       </div>
       {error && <p role="alert" className="error-note m-4">{error}</p>}
       <ul className="max-h-[36rem] overflow-y-auto divide-y divide-line">
@@ -230,11 +240,17 @@ export function HighlightReview({ supabase, userId, t, pageLabel, quoteLabel, re
               {item.page_number !== null && <span className="font-normal text-soft">, {pageLabel} {item.page_number}</span>}
             </p>
             {item.reason && <p className="text-soft">{t.reasons[item.reason] ?? ''}</p>}
+            {savedOverlap(item) && (
+              <div className="mt-2 pl-4 border-l-2 border-edge">
+                <p className="text-base text-soft">{t.alreadySaved}</p>
+                <p className="font-serif text-lg leading-relaxed whitespace-pre-line">{savedOverlap(item)}</p>
+              </div>
+            )}
             <textarea
               value={item.text}
               onChange={e => setItems(prev => prev.map(x => x.id === item.id ? { ...x, text: e.target.value } : x))}
               aria-label={`${quoteLabel}, ${item.books?.title ?? ''}`}
-              rows={Math.max(2, Math.ceil(item.text.length / 70) + item.text.split('\n').length - 1)}
+              rows={Math.max(2, Math.ceil(item.text.length / 32) + item.text.split('\n').length - 1)}
               className="input mt-3 font-serif text-[19px] leading-relaxed resize-y"
             />
             <div className="mt-3 flex flex-wrap items-center gap-3">

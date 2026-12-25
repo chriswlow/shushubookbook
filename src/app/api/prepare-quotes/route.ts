@@ -299,8 +299,8 @@ Return ONLY valid JSON:
       : { text: 'Fewer quotes this drop, because we stopped searching early to keep costs down.', linkText: 'Add more personal highlights' }
     // Highlights waiting for a check matter more than the note about a short email.
     const reviewNote = !toReview ? null : isZh
-      ? { text: `有 ${toReview} 則新畫線需要你確認。`, linkText: '前往確認' }
-      : { text: `${toReview} new ${toReview === 1 ? 'highlight needs' : 'highlights need'} a quick check from you.`, linkText: 'Check now' }
+      ? { text: `有 ${toReview} 則新畫線需要你處理。`, linkText: '前往處理' }
+      : { text: `${toReview} new ${toReview === 1 ? 'highlight needs' : 'highlights need'} your attention.`, linkText: 'Take a look' }
     const emailHtml = renderQuoteEmail({
       quotes: quotesToSend,
       recommendation,
