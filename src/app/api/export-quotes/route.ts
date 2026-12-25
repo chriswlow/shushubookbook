@@ -5,17 +5,19 @@ import { createHash, timingSafeEqual } from 'crypto'
 export const dynamic = 'force-dynamic'
 
 const PAGE_SIZE = 500
+const MIN_TOKEN_LENGTH = 24
 
 const digest = (value: string) => createHash('sha256').update(value).digest()
 
 // Read-only export of ONE user's own highlights, for the video script agent.
 // The service role key bypasses row level security, so the user filter below is
-// what keeps other users' quotes private. The user id comes from the server's
+// what keeps other users' quotes private. The account comes from the server's
 // environment and never from the request.
 export async function GET(req: Request) {
   const token = process.env.QUOTES_EXPORT_TOKEN
-  const userId = process.env.QUOTES_EXPORT_USER_ID
-  if (!token || !userId) {
+  const email = process.env.QUOTES_EXPORT_EMAIL?.trim().toLowerCase()
+  // A short key could be guessed, so treat it as not configured.
+  if (!token || token.length < MIN_TOKEN_LENGTH || !email) {
     return NextResponse.json({ error: 'Export is not configured' }, { status: 503 })
   }
 
@@ -35,6 +37,22 @@ export async function GET(req: Request) {
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
     { global: { fetch: (url: RequestInfo | URL, init?: RequestInit) => fetch(url, { ...init, cache: 'no-store' }) } }
   )
+
+  // Find the account by its sign-in email.
+  let userId: string | undefined
+  for (let page = 1; !userId; page++) {
+    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: PAGE_SIZE })
+    if (error) {
+      console.error('Quote export user lookup failed:', error.message)
+      return NextResponse.json({ error: 'Could not look up the account' }, { status: 500 })
+    }
+    const users: { id: string; email?: string }[] = data.users
+    userId = users.find((u) => u.email?.toLowerCase() === email)?.id
+    if (users.length < PAGE_SIZE) break
+  }
+  if (!userId) {
+    return NextResponse.json({ error: 'No account uses the configured email' }, { status: 404 })
+  }
 
   // Supabase caps the rows per request, so read in pages.
   const rows: any[] = []
