@@ -10,12 +10,12 @@ type Labels = Translations['dashboard']['playBooks']
 type Connection = { folder_name: string | null; last_synced_at: string | null; last_error: string | null }
 type ReviewItem = { id: string; book_id: string; text: string; page_number: number | null; reason: string | null; books: { title: string } | null }
 
-async function callApi(supabase: SupabaseClient, method: 'GET' | 'POST', body?: object) {
+async function callApi(supabase: SupabaseClient, body: object) {
   const { data: { session } } = await supabase.auth.getSession()
   const res = await fetch('/api/play-books', {
-    method,
+    method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
-    body: body && JSON.stringify(body),
+    body: JSON.stringify(body),
   })
   return res.json()
 }
@@ -26,11 +26,9 @@ export function PlayBooksImport({ supabase, t, lang, onChange }: {
   lang: Language
   onChange: () => Promise<void>
 }) {
-  const [email, setEmail] = useState<string | null>(null)
   const [connection, setConnection] = useState<Connection | null>(null)
   const [ready, setReady] = useState(false)
   const [link, setLink] = useState('')
-  const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState<'connect' | 'check' | null>(null)
   const [error, setError] = useState('')
   const [result, setResult] = useState<SyncResult | null>(null)
@@ -42,20 +40,19 @@ export function PlayBooksImport({ supabase, t, lang, onChange }: {
   }, [supabase])
 
   useEffect(() => {
-    Promise.all([callApi(supabase, 'GET'), loadConnection()])
-      .then(([data]) => { setEmail(data.email ?? null); setReady(true) })
-      .catch(() => {})
-  }, [supabase, loadConnection])
+    loadConnection().finally(() => setReady(true))
+  }, [loadConnection])
 
   // A large first import takes several rounds, because each request has a time limit.
   const check = async () => {
     setBusy('check')
     setError('')
     setResult(null)
+    let since: number | undefined
     const total: SyncResult = { imported: 0, toReview: 0, bookmarksSkipped: 0, booksAdded: [], unreadable: [], remaining: 0 }
     try {
       for (let left = Infinity; left > 0;) {
-        const round = await callApi(supabase, 'POST', {})
+        const round = await callApi(supabase, { since })
         if (round.error) { setError(round.error); break }
         total.imported += round.imported
         total.toReview += round.toReview
@@ -64,6 +61,7 @@ export function PlayBooksImport({ supabase, t, lang, onChange }: {
         total.unreadable = Array.from(new Set([...total.unreadable, ...round.unreadable]))
         if (round.remaining >= left) break
         left = round.remaining
+        since = round.since
       }
       setResult(total)
     } catch {
@@ -78,7 +76,7 @@ export function PlayBooksImport({ supabase, t, lang, onChange }: {
     setBusy('connect')
     setError('')
     try {
-      const data = await callApi(supabase, 'POST', { folder: link })
+      const data = await callApi(supabase, { folder: link })
       if (data.connected) {
         setLink('')
         await loadConnection()
@@ -100,8 +98,7 @@ export function PlayBooksImport({ supabase, t, lang, onChange }: {
     setConnection(null)
   }
 
-  // Hidden until the server has a Google address to share the folder with.
-  if (!ready || !email) return null
+  if (!ready) return null
 
   const shownError = error || (busy || result ? '' : connection?.last_error)
 
@@ -129,17 +126,7 @@ export function PlayBooksImport({ supabase, t, lang, onChange }: {
         <form onSubmit={connect}>
           <ol className="list-decimal pl-6 space-y-4 max-w-[62ch]">
             <li>{t.step1}</li>
-            <li>
-              {t.step2}
-              <div className="mt-2 flex flex-wrap items-center gap-x-3">
-                <code className="px-2 py-1 bg-white border border-line rounded text-base break-all">{email}</code>
-                <button
-                  type="button"
-                  onClick={() => navigator.clipboard.writeText(email).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000) }, () => {})}
-                  className="btn-quiet"
-                >{copied ? t.copied : t.copy}</button>
-              </div>
-            </li>
+            <li>{t.step2}</li>
             <li>
               {t.step3}
               <input
@@ -153,6 +140,7 @@ export function PlayBooksImport({ supabase, t, lang, onChange }: {
               />
             </li>
           </ol>
+          <p className="mt-4 max-w-[62ch] text-base text-soft">{t.linkNote}</p>
           <button type="submit" disabled={busy !== null || !link.trim()} className="btn-primary mt-4">{busy ? t.connecting : t.connect}</button>
         </form>
       )}

@@ -1,12 +1,12 @@
 import { createHash } from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { authorFits, sameFullTitle, sameMainTitle } from '@/lib/book-match'
-import { DriveError, downloadDocx, driveToken, getFolder, listDocs } from '@/lib/google-drive'
+import { DriveError, downloadDocx, readFolder, type DriveDoc } from '@/lib/google-drive'
 import { parsePlayNotes, readDocxLines } from '@/lib/play-books-notes'
 import { findProblem, formatQuotes, type ReviewReason } from '@/lib/quote-checks'
 import { keysOverlap, looseKey } from '@/lib/quote-text'
 
-export type SyncError = 'not_shared' | 'not_folder' | 'google'
+export type SyncError = 'not_shared' | 'empty' | 'google'
 export type SyncResult = {
   imported: number
   toReview: number
@@ -24,9 +24,7 @@ const must = <T>({ data, error }: { data: T; error: { message: string } | null }
   return data
 }
 
-export function syncErrorFor(err: unknown): SyncError {
-  return err instanceof DriveError && (err.status === 403 || err.status === 404) ? 'not_shared' : 'google'
-}
+export const syncErrorFor = (err: unknown): SyncError => err instanceof DriveError ? err.reason : 'google'
 
 export function findBook(books: Book[], title: string, author: string): Book | undefined {
   const candidates = books.filter(b => authorFits(b.author, author))
@@ -48,8 +46,8 @@ async function allRows(page: (from: number, to: number) => PromiseLike<{ data: a
   }
 }
 
-async function syncDoc(supabase: SupabaseClient, userId: string, token: string, doc: { id: string; name: string }, result: SyncResult) {
-  const notes = parsePlayNotes(await readDocxLines(await downloadDocx(token, doc.id)), doc.name)
+async function syncDoc(supabase: SupabaseClient, userId: string, doc: DriveDoc, data: Uint8Array, result: SyncResult) {
+  const notes = parsePlayNotes(await readDocxLines(data), doc.name)
   if (!notes) return // some other document in the folder
   if (notes.highlights.length === 0) {
     if (notes.bookmarksSkipped === 0) result.unreadable.push(doc.name)
@@ -108,39 +106,54 @@ async function syncDoc(supabase: SupabaseClient, userId: string, token: string, 
   result.toReview += items.filter(i => i.status === 'review').length
 }
 
-// Imports what changed since the last run. Stops starting new documents at the
-// deadline; the rest are picked up next time.
-export async function syncPlayBooks(supabase: SupabaseClient, userId: string, folderId: string, deadline: number): Promise<SyncResult> {
+const DOWNLOADS_AT_ONCE = 5
+
+// Reads the documents in the folder and imports the highlights not seen before,
+// starting with the documents checked longest ago. Stops starting new ones at
+// the deadline. A run that continues an earlier one passes when that began, to
+// skip the documents already checked.
+export async function syncPlayBooks(supabase: SupabaseClient, userId: string, folderId: string, deadline: number, since = Date.now()): Promise<SyncResult> {
   const result: SyncResult = { imported: 0, toReview: 0, bookmarksSkipped: 0, booksAdded: [], unreadable: [], remaining: 0 }
   try {
-    const token = await driveToken()
-    if (!await getFolder(token, folderId)) result.error = 'not_folder'
-    else {
-      const docs = await listDocs(token, folderId)
-      const known = new Map((await allRows((from, to) => supabase.from('play_books_files').select('file_id, modified_time')
-        .eq('user_id', userId).order('file_id').range(from, to))).map(r => [r.file_id, Date.parse(r.modified_time)]))
-      const changed = docs.filter(d => known.get(d.id) !== Date.parse(d.modifiedTime))
-      for (let i = 0; i < changed.length; i++) {
-        if (Date.now() > deadline) { result.remaining = changed.length - i; break }
-        const doc = changed[i]
+    const { docs } = await readFolder(folderId)
+    if (docs.length === 0) result.error = 'empty'
+    const checked = new Map((await allRows((from, to) => supabase.from('play_books_files').select('file_id, checked_at:modified_time')
+      .eq('user_id', userId).order('file_id').range(from, to))).map(r => [r.file_id, Date.parse(r.checked_at)]))
+    const lastChecked = (doc: DriveDoc) => checked.get(doc.id) ?? 0
+    const due = docs.filter(d => lastChecked(d) < since).sort((a, b) => lastChecked(a) - lastChecked(b))
+
+    let done = 0
+    let failed = 0
+    while (done < due.length && Date.now() < deadline) {
+      const batch = due.slice(done, done + DOWNLOADS_AT_ONCE)
+      const downloads = await Promise.allSettled(batch.map(doc => downloadDocx(doc.id)))
+      // One at a time, so that two documents of the same book don't both add it.
+      for (let i = 0; i < batch.length && Date.now() < deadline; i++) {
+        const doc = batch[i]
+        const download = downloads[i]
         try {
-          await syncDoc(supabase, userId, token, doc, result)
-          must(await supabase.from('play_books_files')
-            .upsert({ user_id: userId, file_id: doc.id, modified_time: doc.modifiedTime }, { onConflict: 'user_id,file_id' }))
+          if (download.status === 'rejected') throw download.reason
+          await syncDoc(supabase, userId, doc, download.value, result)
         } catch (err: any) {
           // One bad document must not hold up the others. It is tried again next time.
           console.error(`Play Books import failed for document ${doc.id}:`, err?.message || err)
           result.unreadable.push(doc.name)
+          failed++
         }
+        must(await supabase.from('play_books_files')
+          .upsert({ user_id: userId, file_id: doc.id, modified_time: new Date().toISOString() }, { onConflict: 'user_id,file_id' }))
+        done++
       }
     }
+    result.remaining = due.length - done
+    if (done > 0 && failed === done) result.error = 'google'
   } catch (err: any) {
     console.error('Play Books import failed for user', userId, ':', err?.message || err)
     result.error = syncErrorFor(err)
   }
   const { error } = await supabase.from('play_books_connections').update({
     last_synced_at: new Date().toISOString(),
-    last_error: result.error ?? (result.unreadable.length > 0 ? 'unreadable' : null),
+    last_error: result.error ?? null,
   }).eq('user_id', userId)
   if (error) console.error('Could not save the import status:', error.message)
   return result

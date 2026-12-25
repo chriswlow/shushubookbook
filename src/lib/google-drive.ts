@@ -1,90 +1,51 @@
-import { createSign } from 'crypto'
+// Reads a Drive folder that is shared as "Anyone with the link". No Google
+// account or key is involved, so ShuDrop sees only what the link opens.
+//
+// Google has no official way to list such a folder without a key. This uses
+// the page Google serves for embedding a folder in a website, so the list can
+// stop working if Google changes that page.
 
-// ShuDrop reads Drive as its own Google service account. It can open only the
-// folders that people share with its email address.
-
-const DRIVE = 'https://www.googleapis.com/drive/v3/files'
-const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-
-export type DriveDoc = { id: string; name: string; modifiedTime: string }
+export type DriveDoc = { id: string; name: string }
 
 export class DriveError extends Error {
-  constructor(public status: number, message: string) { super(message) }
+  constructor(public reason: 'not_shared' | 'google', message: string) { super(message) }
 }
-
-function credentials(): { client_email: string; private_key: string } | null {
-  try {
-    const key = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_KEY || '')
-    return key.client_email && key.private_key ? key : null
-  } catch {
-    return null
-  }
-}
-
-export const driveEmail = (): string | null => credentials()?.client_email ?? null
 
 export function folderIdFrom(link: string): string | null {
   const value = link.trim()
   return value.match(/\/folders\/([\w-]{10,})/)?.[1] ?? value.match(/[?&]id=([\w-]{10,})/)?.[1] ?? value.match(/^[\w-]{10,}$/)?.[0] ?? null
 }
 
-const base64url = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+const get = (url: string, redirect: RequestRedirect) =>
+  fetch(url, { cache: 'no-store', redirect, signal: AbortSignal.timeout(15_000), headers: { 'User-Agent': 'Mozilla/5.0', 'Accept-Language': 'en' } })
 
-export async function driveToken(): Promise<string> {
-  const key = credentials()
-  if (!key) throw new DriveError(500, 'GOOGLE_SERVICE_ACCOUNT_KEY is missing or not valid JSON')
-  const now = Math.floor(Date.now() / 1000)
-  const unsigned = `${base64url({ alg: 'RS256', typ: 'JWT' })}.${base64url({
-    iss: key.client_email,
-    scope: 'https://www.googleapis.com/auth/drive.readonly',
-    aud: 'https://oauth2.googleapis.com/token',
-    iat: now,
-    exp: now + 3600,
-  })}`
-  const signature = createSign('RSA-SHA256').update(unsigned).sign(key.private_key, 'base64url')
-  const res = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    cache: 'no-store',
-    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${unsigned}.${signature}` }),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok || !data.access_token) throw new DriveError(500, `Google sign-in failed: ${data.error_description || data.error || res.status}`)
-  return data.access_token
-}
+const htmlToText = (html: string) => html
+  .replace(/<[^>]*>/g, '')
+  .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+  .replace(/&#x([\da-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)))
+  .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ')
+  .replace(/&amp;/g, '&')
+  .trim()
 
-async function driveGet(token: string, path: string): Promise<Response> {
-  const res = await fetch(`${DRIVE}${path}`, { cache: 'no-store', headers: { Authorization: `Bearer ${token}` } })
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}))
-    throw new DriveError(res.status, data.error?.message || `Google Drive answered ${res.status}`)
+export async function readFolder(folderId: string): Promise<{ name: string; docs: DriveDoc[] }> {
+  const res = await get(`https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(folderId)}`, 'manual')
+  if (res.status === 429 || res.status >= 500) throw new DriveError('google', `Drive answered ${res.status} for the folder`)
+  // A private folder leads to a sign-in page or an error.
+  if (res.status !== 200) throw new DriveError('not_shared', `Drive answered ${res.status} for the folder`)
+  const html = await res.text()
+  const docs = new Map<string, DriveDoc>()
+  for (const [, attributes, content] of Array.from(html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi))) {
+    const id = attributes.match(/https:\/\/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([\w-]{20,})/)?.[1]
+    if (id) docs.set(id, { id, name: htmlToText(content) })
   }
-  return res
+  return { name: htmlToText(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? ''), docs: Array.from(docs.values()) }
 }
 
-export async function getFolder(token: string, folderId: string): Promise<{ id: string; name: string } | null> {
-  const res = await driveGet(token, `/${encodeURIComponent(folderId)}?fields=id,name,mimeType,trashed&supportsAllDrives=true`)
-  const file = await res.json()
-  return file.mimeType === 'application/vnd.google-apps.folder' && !file.trashed ? { id: file.id, name: file.name } : null
-}
-
-export async function listDocs(token: string, folderId: string): Promise<DriveDoc[]> {
-  const docs: DriveDoc[] = []
-  let pageToken = ''
-  do {
-    const params = new URLSearchParams({
-      q: `'${folderId}' in parents and mimeType = 'application/vnd.google-apps.document' and trashed = false`,
-      fields: 'nextPageToken,files(id,name,modifiedTime)',
-      orderBy: 'modifiedTime',
-      pageSize: '200',
-      ...(pageToken ? { pageToken } : {}),
-    })
-    const data = await (await driveGet(token, `?${params}`)).json()
-    docs.push(...(data.files || []))
-    pageToken = data.nextPageToken || ''
-  } while (pageToken)
-  return docs
-}
-
-export async function downloadDocx(token: string, fileId: string): Promise<ArrayBuffer> {
-  return (await driveGet(token, `/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(DOCX)}`)).arrayBuffer()
+export async function downloadDocx(fileId: string): Promise<Uint8Array> {
+  const res = await get(`https://docs.google.com/document/d/${encodeURIComponent(fileId)}/export?format=docx`, 'follow')
+  if (!res.ok) throw new DriveError('google', `Drive answered ${res.status} for document ${fileId}`)
+  const data = new Uint8Array(await res.arrayBuffer())
+  // Word files are zip files. Anything else is a sign-in or "too many requests" page.
+  if (data[0] !== 0x50 || data[1] !== 0x4b) throw new DriveError('google', `Document ${fileId} did not download`)
+  return data
 }

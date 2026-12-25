@@ -1,4 +1,6 @@
-import { authorFits, mainTitle, sameFullTitle, sameMainTitle } from '@/lib/book-match'
+import { authorFits, sameFullTitle, sameMainTitle, shorterTitles } from '@/lib/book-match'
+
+const mainTitle = (title: string) => title.split(/[:：(（]| [-–—] /)[0].trim() || title.trim()
 
 type Candidate = { title: string; author: string; cover: string }
 
@@ -46,7 +48,7 @@ export async function findCover(title: string, author: string | null): Promise<s
   const sources = [
     () => openLibrary(`${mainTitle(title)} ${author || ''}`.trim()),
     // The author may be written differently there, such as with a middle initial.
-    ...(author ? [() => openLibrary(mainTitle(title))] : []),
+    ...(author ? [() => openLibrary(shorterTitles(title)[0] ?? title)] : []),
     () => googleBooks(title, author || ''),
   ]
   let unreachable = false
