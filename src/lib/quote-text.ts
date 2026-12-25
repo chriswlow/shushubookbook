@@ -23,3 +23,10 @@ export function quoteToHtml(text: string): string {
 export function quoteKey(text: string): string {
   return withLineBreaks(text).toLowerCase().replace(/[“”„‟"'‘’`]/g, '').replace(/\s+/g, ' ').trim()
 }
+
+// Letters and digits only, so the same passage matches however it was cleaned up.
+export const looseKey = (text: string) => (text || '').toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '')
+
+// True when one passage is part of the other. Takes looseKey values.
+export const keysOverlap = (a: string, b: string) =>
+  a.length >= 20 && b.length >= 20 && (a.includes(b) || b.includes(a))

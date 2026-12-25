@@ -9,6 +9,10 @@
   },
   "crons": [
     {
+      "path": "/api/import-play-books",
+      "schedule": "0 19 * * *"
+    },
+    {
       "path": "/api/prepare-quotes",
       "schedule": "0 21 * * *"
     },
