@@ -9,6 +9,7 @@ import { translations, type Language } from '@/lib/translations'
 import { extractDocxText } from '@/lib/docx-text'
 import { withLineBreaks } from '@/lib/quote-text'
 import { matchesQuery, highlightParts } from '@/lib/search'
+import { HighlightReview, PlayBooksImport } from './play-books'
 
 type Book = { id: string; title: string; author: string; cover_url?: string; created_at: string }
 type Quote = { id: string; text: string; page_number?: number; source: string; book_id: string; books?: { title: string } }
@@ -96,7 +97,7 @@ function Highlighted({ text, query }: { text: string; query: string }) {
 
 export default function DashboardPage() {
   const router = useRouter()
-  const supabase = createClient()
+  const [supabase] = useState(createClient)
   const [lang, setLang] = useState<Language>('en')
   const t = translations[lang]
 
@@ -122,6 +123,7 @@ export default function DashboardPage() {
   const [uploadAiCount, setUploadAiCount] = useState<number | null>(null)
   const [uploadParsedQuotes, setUploadParsedQuotes] = useState<{ id: string; text: string; page: number | null; selected: boolean }[]>([])
   const [uploadConfirming, setUploadConfirming] = useState(false)
+  const [reviewRefresh, setReviewRefresh] = useState(0)
   const [deletingQuoteId, setDeletingQuoteId] = useState<string | null>(null)
   const [editingQuote, setEditingQuote] = useState<{ id: string; text: string } | null>(null)
   const [quoteEditError, setQuoteEditError] = useState('')
@@ -506,6 +508,16 @@ export default function DashboardPage() {
               </div>
             </div>
 
+            <HighlightReview
+              supabase={supabase}
+              userId={user.id}
+              t={t.dashboard.playBooks}
+              pageLabel={t.dashboard.pageShort}
+              quoteLabel={t.dashboard.quoteText}
+              refresh={reviewRefresh}
+              onChange={() => fetchData(user.id)}
+            />
+
             <div className="panel">
               <div role="search" className="flex items-center gap-3 px-4 md:px-7 border-b-2 border-ink focus-within:bg-tint">
                 <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className="flex-shrink-0">
@@ -597,7 +609,14 @@ export default function DashboardPage() {
 
                   {quotePanel === 'import' && (
                     <section className="px-5 md:px-8 py-6 bg-tint border-b border-line">
-                      <h2 className="font-serif text-[21px] font-semibold">{t.dashboard.importHighlights}</h2>
+                      <h2 className="font-serif text-[21px] font-semibold mb-4">{t.dashboard.importHighlights}</h2>
+                      <PlayBooksImport
+                        supabase={supabase}
+                        t={t.dashboard.playBooks}
+                        lang={lang}
+                        onChange={async () => { setReviewRefresh(n => n + 1); await fetchData(user.id) }}
+                      />
+                      <h3 className="font-semibold">{t.dashboard.playBooks.uploadInstead}</h3>
                       <p className="text-soft mt-1 mb-4">{t.dashboard.uploadHighlightsHint}</p>
                       {books.length === 0 ? needBooksFirst : uploadConfirming ? (
                         /* Review step */

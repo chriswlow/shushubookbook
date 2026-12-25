@@ -286,14 +286,26 @@ Return ONLY valid JSON:
       continue
     }
 
+    const { count: toReview } = await supabase
+      .from('play_books_items')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', setting.user_id)
+      .eq('status', 'review')
+      .not('book_id', 'is', null)
+
     const needsMoreNote = quotesToSend.length < quoteCount
+    const moreNote = !needsMoreNote ? null : isZh
+      ? { text: '這次書摘較少，因為搜尋已達上限以控制費用。', linkText: '加入更多個人畫線' }
+      : { text: 'Fewer quotes this drop, because we stopped searching early to keep costs down.', linkText: 'Add more personal highlights' }
+    // Highlights waiting for a check matter more than the note about a short email.
+    const reviewNote = !toReview ? null : isZh
+      ? { text: `有 ${toReview} 則新畫線需要你確認。`, linkText: '前往確認' }
+      : { text: `${toReview} new ${toReview === 1 ? 'highlight needs' : 'highlights need'} a quick check from you.`, linkText: 'Check now' }
     const emailHtml = renderQuoteEmail({
       quotes: quotesToSend,
       recommendation,
       isZh,
-      moreNote: !needsMoreNote ? null : isZh
-        ? { text: '這次書摘較少，因為搜尋已達上限以控制費用。', linkText: '加入更多個人畫線' }
-        : { text: 'Fewer quotes this drop, because we stopped searching early to keep costs down.', linkText: 'Add more personal highlights' },
+      moreNote: reviewNote ?? moreNote,
     })
 
     const { error: saveError } = await supabase.from('user_settings').update({
