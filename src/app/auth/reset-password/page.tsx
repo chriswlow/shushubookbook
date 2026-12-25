@@ -49,12 +49,12 @@ function ResetPasswordContent() {
   }
 
   return (
-    <div className="min-h-screen bg-stone-50 flex flex-col">
+    <div className="min-h-screen flex flex-col">
       <nav className="flex items-center justify-between px-6 py-5 max-w-5xl mx-auto w-full">
-        <Link href="/" className="font-serif text-xl font-bold tracking-tight">ShuDrop</Link>
+        <Link href="/" className="font-serif text-[25px] font-bold">ShuDrop</Link>
         <button
           onClick={() => setLang(lang === 'en' ? 'zh' : 'en')}
-          className="text-sm text-stone-500 hover:text-stone-800 transition-colors px-3 py-1 border border-stone-200 rounded-full"
+          className="btn-quiet"
         >
           {lang === 'en' ? '中文' : 'EN'}
         </button>
@@ -62,28 +62,29 @@ function ResetPasswordContent() {
 
       <div className="flex-1 flex items-center justify-center px-6 py-12">
         <div className="w-full max-w-sm">
-          <div className="text-center mb-8">
-            <h1 className="font-serif text-3xl font-bold text-stone-900 mb-2">
+          <div className="mb-6">
+            <h1 className="page-title mb-2">
               {t.auth.resetPassword}
             </h1>
           </div>
 
           {success ? (
-            <div className="card text-center text-stone-600 text-sm">
+            <div className="panel p-6">
               {t.auth.passwordUpdated}
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="card space-y-4">
+            <form onSubmit={handleSubmit} className="panel p-6 space-y-4">
               {error && (
-                <div className="text-sm text-red-500 bg-red-50 border border-red-100 rounded-xl px-4 py-3">
+                <div role="alert" className="error-note">
                   {error}
                 </div>
               )}
               <div>
-                <label className="text-xs font-medium text-stone-500 uppercase tracking-wide block mb-1.5">
+                <label htmlFor="new-password" className="label">
                   {t.auth.newPassword}
                 </label>
                 <input
+                  id="new-password"
                   type="password"
                   value={password}
                   onChange={e => setPassword(e.target.value)}
@@ -93,10 +94,11 @@ function ResetPasswordContent() {
                 />
               </div>
               <div>
-                <label className="text-xs font-medium text-stone-500 uppercase tracking-wide block mb-1.5">
+                <label htmlFor="confirm-password" className="label">
                   {t.auth.confirmPassword}
                 </label>
                 <input
+                  id="confirm-password"
                   type="password"
                   value={confirmPassword}
                   onChange={e => setConfirmPassword(e.target.value)}
@@ -105,7 +107,7 @@ function ResetPasswordContent() {
                   minLength={6}
                 />
               </div>
-              <button type="submit" disabled={loading} className="btn-primary w-full justify-center">
+              <button type="submit" disabled={loading} className="btn-primary w-full">
                 {loading ? t.auth.loading : t.auth.resetPassword}
               </button>
             </form>

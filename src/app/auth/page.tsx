@@ -58,12 +58,12 @@ function AuthPageContent() {
   }
 
   return (
-    <div className="min-h-screen bg-stone-50 flex flex-col">
+    <div className="min-h-screen flex flex-col">
       <nav className="flex items-center justify-between px-6 py-5 max-w-5xl mx-auto w-full">
-        <Link href="/" className="font-serif text-xl font-bold tracking-tight">ShuDrop</Link>
+        <Link href="/" className="font-serif text-[25px] font-bold">ShuDrop</Link>
         <button
           onClick={() => setLang(lang === 'en' ? 'zh' : 'en')}
-          className="text-sm text-stone-500 hover:text-stone-800 transition-colors px-3 py-1 border border-stone-200 rounded-full"
+          className="btn-quiet"
         >
           {lang === 'en' ? '中文' : 'EN'}
         </button>
@@ -71,16 +71,16 @@ function AuthPageContent() {
 
       <div className="flex-1 flex items-center justify-center px-6 py-12">
         <div className="w-full max-w-sm">
-          <div className="text-center mb-8">
-            <h1 className="font-serif text-3xl font-bold text-stone-900 mb-2">
+          <div className="mb-6">
+            <h1 className="page-title mb-2">
               {mode === 'forgot' ? t.auth.forgotPassword : mode === 'signin' ? t.auth.signIn : t.auth.signUp}
             </h1>
             {mode !== 'forgot' && (
-              <p className="text-sm text-stone-400">
+              <p className="text-soft">
                 {mode === 'signin' ? t.auth.noAccount : t.auth.hasAccount}{' '}
                 <button
                   onClick={() => setMode(mode === 'signin' ? 'signup' : 'signin')}
-                  className="text-stone-700 underline underline-offset-2"
+                  className="text-ink underline underline-offset-4"
                 >
                   {mode === 'signin' ? t.auth.signUp : t.auth.signIn}
                 </button>
@@ -89,29 +89,30 @@ function AuthPageContent() {
           </div>
 
           {success ? (
-            <div className="card text-center space-y-4">
-              <p className="text-stone-600 text-sm">{success}</p>
+            <div className="panel p-6 space-y-4">
+              <p>{success}</p>
               {mode === 'forgot' && (
                 <button
                   onClick={switchToSignIn}
-                  className="text-sm text-stone-700 underline underline-offset-2"
+                  className="underline underline-offset-4"
                 >
                   {t.auth.backToSignIn}
                 </button>
               )}
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="card space-y-4">
+            <form onSubmit={handleSubmit} className="panel p-6 space-y-4">
               {error && (
-                <div className="text-sm text-red-500 bg-red-50 border border-red-100 rounded-xl px-4 py-3">
+                <div role="alert" className="error-note">
                   {error}
                 </div>
               )}
               <div>
-                <label className="text-xs font-medium text-stone-500 uppercase tracking-wide block mb-1.5">
+                <label htmlFor="email" className="label">
                   {t.auth.email}
                 </label>
                 <input
+                  id="email"
                   type="email"
                   value={email}
                   onChange={e => setEmail(e.target.value)}
@@ -121,21 +122,22 @@ function AuthPageContent() {
               </div>
               {mode !== 'forgot' && (
                 <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-medium text-stone-500 uppercase tracking-wide">
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="password" className="font-semibold">
                       {t.auth.password}
                     </label>
                     {mode === 'signin' && (
                       <button
                         type="button"
                         onClick={switchToForgot}
-                        className="text-xs text-stone-400 hover:text-stone-600 transition-colors"
+                        className="btn-quiet"
                       >
                         {t.auth.forgotPassword}
                       </button>
                     )}
                   </div>
                   <input
+                    id="password"
                     type="password"
                     value={password}
                     onChange={e => setPassword(e.target.value)}
@@ -145,7 +147,7 @@ function AuthPageContent() {
                   />
                 </div>
               )}
-              <button type="submit" disabled={loading} className="btn-primary w-full justify-center">
+              <button type="submit" disabled={loading} className="btn-primary w-full">
                 {loading
                   ? t.auth.loading
                   : mode === 'forgot'
@@ -158,7 +160,7 @@ function AuthPageContent() {
                 <button
                   type="button"
                   onClick={switchToSignIn}
-                  className="w-full text-center text-sm text-stone-400 hover:text-stone-600 transition-colors"
+                  className="btn-quiet w-full justify-center"
                 >
                   {t.auth.backToSignIn}
                 </button>

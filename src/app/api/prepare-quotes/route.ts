@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import Anthropic from '@anthropic-ai/sdk'
-import { escapeHtml, quoteKey, quoteToHtml } from '@/lib/quote-text'
+import { quoteKey } from '@/lib/quote-text'
+import { renderQuoteEmail } from '@/lib/quote-email'
 
 export const dynamic = 'force-dynamic'
 
@@ -286,65 +287,14 @@ Return ONLY valid JSON:
     }
 
     const needsMoreNote = quotesToSend.length < quoteCount
-    const emailHtml = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    body { font-family: Georgia, serif; background: #fafaf9; color: #1c1917; margin: 0; padding: 0; }
-    .container { max-width: 560px; margin: 0 auto; padding: 40px 24px; }
-    .logo { font-size: 22px; font-weight: bold; color: #1c1917; margin-bottom: 8px; }
-    .tagline { font-size: 13px; color: #78716c; margin-bottom: 40px; font-family: sans-serif; }
-    .quote-block { background: white; border: 1px solid #e7e5e4; border-radius: 16px; padding: 24px; margin-bottom: 16px; }
-    .quote-text { font-size: 17px; font-style: italic; color: #292524; line-height: 1.7; margin-bottom: 12px; }
-    .quote-meta { font-size: 12px; color: #a8a29e; font-family: sans-serif; display: flex; justify-content: space-between; align-items: center; }
-    .source-badge { background: #f5f5f4; padding: 2px 8px; border-radius: 99px; font-size: 11px; }
-    .more-note { background: #f5f5f4; border-radius: 12px; padding: 16px 20px; margin-bottom: 16px; font-family: sans-serif; font-size: 13px; color: #78716c; }
-    .more-note a { color: #1c1917; }
-    .rec-block { border-top: 1px solid #e7e5e4; margin-top: 32px; padding-top: 24px; font-family: sans-serif; }
-    .rec-label { font-size: 11px; color: #a8a29e; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px; }
-    .rec-title { font-size: 15px; font-weight: bold; color: #1c1917; margin-bottom: 4px; }
-    .rec-reason { font-size: 13px; color: #78716c; line-height: 1.6; }
-    .footer { text-align: center; font-size: 12px; color: #a8a29e; margin-top: 40px; font-family: sans-serif; }
-    .footer a { color: #78716c; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="logo">ShuDrop</div>
-    <div class="tagline">${isZh ? '你最愛的書摘，直送你的信箱。' : 'Your favourite quotes, dropped to your inbox.'}</div>
-
-    ${quotesToSend.map(q => `
-    <div class="quote-block">
-      <div class="quote-text">"${quoteToHtml(q.text)}"</div>
-      <div class="quote-meta">
-        <span>— ${q.author ? escapeHtml(q.author) + ', ' : ''}<em>${escapeHtml(q.book)}</em></span>
-        ${q.source === 'personal' ? `<span class="source-badge">${isZh ? '我的畫線' : 'My highlight'}</span>` : ''}
-      </div>
-    </div>`).join('')}
-
-    ${needsMoreNote ? `
-    <div class="more-note">
-      ${isZh
-        ? `這次書摘較少——搜尋已達上限以控制費用。<a href="https://shushubookbook.vercel.app/dashboard">加入更多個人畫線</a>以豐富每次書摘。`
-        : `Fewer quotes this drop — we stopped searching early to keep costs down. <a href="https://shushubookbook.vercel.app/dashboard">Add more personal highlights</a> to fill future drops.`}
-    </div>` : ''}
-
-    ${recommendation ? `
-    <div class="rec-block">
-      <div class="rec-label">${isZh ? 'ShuDrop 為你推薦' : 'ShuDrop suggests'}</div>
-      <div class="rec-title"><em>${escapeHtml(recommendation.title)}</em>${recommendation.author ? ` — ${escapeHtml(recommendation.author)}` : ''}</div>
-      <div class="rec-reason">${escapeHtml(recommendation.reason)}</div>
-    </div>` : ''}
-
-    <div class="footer">
-      ${isZh ? '由 AI 策展 · ' : 'Curated by AI · '}
-      <a href="https://shushubookbook.vercel.app/dashboard">${isZh ? '管理設定' : 'Manage settings'}</a>
-    </div>
-  </div>
-</body>
-</html>`
+    const emailHtml = renderQuoteEmail({
+      quotes: quotesToSend,
+      recommendation,
+      isZh,
+      moreNote: !needsMoreNote ? null : isZh
+        ? { text: '這次書摘較少，因為搜尋已達上限以控制費用。', linkText: '加入更多個人畫線' }
+        : { text: 'Fewer quotes this drop, because we stopped searching early to keep costs down.', linkText: 'Add more personal highlights' },
+    })
 
     const { error: saveError } = await supabase.from('user_settings').update({
       prepared_email_html: emailHtml,

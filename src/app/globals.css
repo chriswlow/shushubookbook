@@ -1,72 +1,50 @@
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&family=DM+Sans:wght@300;400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;700&family=Literata:opsz,wght@7..72,400..700&family=Noto+Serif+TC:wght@400..700&display=swap');
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --bg: #fafaf9;
-  --fg: #1c1917;
-  --muted: #78716c;
-  --border: #e7e5e4;
-  --accent: #1c1917;
-}
-
-* {
-  box-sizing: border-box;
-}
-
-html {
-  scroll-behavior: smooth;
-}
-
-body {
-  background-color: var(--bg);
-  color: var(--fg);
-  font-family: 'DM Sans', system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
-}
-
-.font-serif {
-  font-family: 'Playfair Display', Georgia, serif;
+@layer base {
+  body {
+    @apply bg-ground text-ink font-sans text-[17px] leading-normal;
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: 3px solid #2f6bde;
+    outline-offset: 2px;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    @apply text-soft opacity-100;
+  }
 }
 
 @layer components {
   .btn-primary {
-    @apply bg-stone-900 text-white px-6 py-3 rounded-full text-sm font-medium hover:bg-stone-700 transition-all duration-200;
+    @apply inline-flex items-center justify-center min-h-[48px] px-5 py-2 rounded-lg bg-ink text-white font-semibold hover:bg-ink-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
   }
   .btn-secondary {
-    @apply border border-stone-300 text-stone-700 px-6 py-3 rounded-full text-sm font-medium hover:border-stone-500 transition-all duration-200;
+    @apply inline-flex items-center justify-center min-h-[48px] px-5 py-2 rounded-lg border border-edge bg-white text-ink font-semibold hover:border-ink transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .btn-quiet {
+    @apply inline-flex items-center min-h-[44px] px-2 text-base text-soft hover:text-ink hover:underline underline-offset-4;
+  }
+  .btn-danger {
+    @apply inline-flex items-center min-h-[44px] px-2 text-base font-bold text-danger hover:underline underline-offset-4;
   }
   .input {
-    @apply w-full border border-stone-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-stone-400 bg-white transition-colors;
+    @apply w-full min-h-[48px] px-3.5 py-2.5 border border-edge rounded-lg bg-white text-[17px] text-ink;
   }
-  .card {
-    @apply bg-white border border-stone-100 rounded-2xl p-6 shadow-sm;
+  .label {
+    @apply block mb-1.5 font-semibold;
+  }
+  .panel {
+    @apply bg-white border-2 border-ink rounded-[10px] overflow-hidden;
+  }
+  .page-title {
+    @apply font-serif font-semibold text-3xl md:text-[38px] leading-tight;
+  }
+  .error-note {
+    @apply text-danger bg-red-50 border border-red-200 rounded-lg px-4 py-3;
   }
 }
-
-/* Subtle grain texture */
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.03'/%3E%3C/svg%3E");
-  pointer-events: none;
-  z-index: 9999;
-  opacity: 0.4;
-}
-
-/* Animations */
-@keyframes fadeUp {
-  from { opacity: 0; transform: translateY(16px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-.animate-fade-up {
-  animation: fadeUp 0.6s ease forwards;
-}
-
-.animate-fade-up-delay-1 { animation-delay: 0.1s; opacity: 0; animation-fill-mode: forwards; animation-name: fadeUp; animation-duration: 0.6s; }
-.animate-fade-up-delay-2 { animation-delay: 0.2s; opacity: 0; animation-fill-mode: forwards; animation-name: fadeUp; animation-duration: 0.6s; }
-.animate-fade-up-delay-3 { animation-delay: 0.3s; opacity: 0; animation-fill-mode: forwards; animation-name: fadeUp; animation-duration: 0.6s; }
