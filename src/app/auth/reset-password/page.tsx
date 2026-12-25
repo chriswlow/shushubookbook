@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase'
 import { translations, type Language } from '@/lib/translations'
+import Logo from '@/components/logo'
 
 function ResetPasswordContent() {
   const router = useRouter()
@@ -51,7 +52,7 @@ function ResetPasswordContent() {
   return (
     <div className="min-h-screen flex flex-col">
       <nav className="flex items-center justify-between px-6 py-5 max-w-5xl mx-auto w-full">
-        <Link href="/" className="font-serif text-[25px] font-bold">ShuDrop</Link>
+        <Link href="/"><Logo /></Link>
         <button
           onClick={() => setLang(lang === 'en' ? 'zh' : 'en')}
           className="btn-quiet"

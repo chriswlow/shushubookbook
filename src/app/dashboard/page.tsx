@@ -10,6 +10,7 @@ import { extractDocxText } from '@/lib/docx-text'
 import { withLineBreaks } from '@/lib/quote-text'
 import { matchesQuery, highlightParts } from '@/lib/search'
 import { HighlightReview, PlayBooksImport } from './play-books'
+import Logo from '@/components/logo'
 
 type Book = { id: string; title: string; author: string; cover_url?: string; created_at: string }
 type Quote = { id: string; text: string; page_number?: number; source: string; book_id: string; books?: { title: string } }
@@ -470,7 +471,7 @@ export default function DashboardPage() {
   return (
     <div className="min-h-screen px-4 sm:px-8 pb-12" lang={lang === 'zh' ? 'zh-Hant' : 'en'}>
       <header className="max-w-[1120px] mx-auto pt-3.5 pb-5 md:pb-9 flex flex-wrap items-center justify-between gap-x-10 gap-y-1">
-        <span className="font-serif text-[25px] font-bold">ShuDrop</span>
+        <Logo />
         <nav className="order-3 w-full md:order-none md:w-auto md:flex-1 flex gap-6 md:gap-8">
           {tabs.map(({ id, label }) => (
             <button

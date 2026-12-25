@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { translations, type Language } from '@/lib/translations'
+import Logo from '@/components/logo'
 
 export default function HomePage() {
   const [lang, setLang] = useState<Language>('en')
@@ -10,14 +11,14 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen" lang={lang === 'zh' ? 'zh-Hant' : 'en'}>
-      <nav className="flex flex-wrap items-center justify-between gap-x-2 px-4 sm:px-8 py-4 max-w-[1184px] mx-auto">
-        <span className="font-serif text-[25px] font-bold">ShuDrop</span>
+      <nav className="flex flex-wrap items-center justify-between gap-x-1 px-4 sm:px-8 py-4 max-w-[1184px] mx-auto">
+        <Logo />
         <div className="flex items-center sm:gap-3 whitespace-nowrap">
           <button onClick={() => setLang(lang === 'en' ? 'zh' : 'en')} className="btn-quiet">
             {lang === 'en' ? '中文' : 'EN'}
           </button>
           <Link href="/auth" className="btn-quiet">{t.nav.signIn}</Link>
-          <Link href="/auth?mode=signup" className="btn-primary">{t.nav.signUp}</Link>
+          <Link href="/auth?mode=signup" className="btn-primary !px-3 sm:!px-5">{t.nav.signUp}</Link>
         </div>
       </nav>
 
