@@ -68,7 +68,7 @@ create table if not exists play_books_connections (
   created_at timestamptz default now()
 );
 
--- When each notes document was last read, to skip the ones that haven't changed
+-- modified_time is when ShuDrop last checked each notes document
 create table if not exists play_books_files (
   user_id uuid references auth.users(id) on delete cascade not null,
   file_id text not null,

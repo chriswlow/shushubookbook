@@ -1,6 +1,6 @@
 import JSZip from 'jszip'
 import { DOMParser } from '@xmldom/xmldom'
-import { withLineBreaks } from '@/lib/quote-text'
+import { looseKey, withLineBreaks } from '@/lib/quote-text'
 
 // Reads the Google Doc that Play Books keeps for each book (downloaded as
 // .docx). Google doesn't document its layout. What we rely on:
@@ -150,7 +150,7 @@ export function parsePlayNotes(lines: NoteLine[], fileName: string): PlayNotes |
   const title = lines[0]?.text.split('\n')[0] || ''
   const secondLine = lines[1] && header.includes(lines[1]) && lines[1] !== lines[countsAt] ? lines[1].text.split('\n')[0] : ''
   return {
-    title: fromName && !title.toLowerCase().includes(fromName.toLowerCase().replace(/…$|\.\.\.$/, '')) ? fromName : title,
+    title: fromName && !looseKey(title).includes(looseKey(fromName)) ? fromName : title,
     author: secondLine.length <= 120 && !/play books/i.test(secondLine) ? secondLine : '',
     highlights: plainAreBookmarks ? colored : [...colored, ...plain],
     bookmarksSkipped: plainAreBookmarks ? plain.length : 0,
