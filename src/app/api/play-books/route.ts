@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
-import { driveEmail, driveToken, folderIdFrom, getFolder } from '@/lib/google-drive'
+import { folderIdFrom, readFolder } from '@/lib/google-drive'
 import { syncErrorFor, syncPlayBooks } from '@/lib/play-books-sync'
 
 export const dynamic = 'force-dynamic'
@@ -20,33 +20,28 @@ async function signedInUser(req: Request) {
   return user
 }
 
-// The address to share the Drive folder with.
-export async function GET(req: Request) {
-  if (!await signedInUser(req)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-  return NextResponse.json({ email: driveEmail() })
-}
-
-// With a folder link, connects that folder. Without one, checks for new highlights.
+// With a folder link, connects that folder. Without one, checks for new
+// highlights; "since" continues a check that ran out of time.
 export async function POST(req: Request) {
   const started = Date.now()
   const user = await signedInUser(req)
   if (!user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   const supabase = serviceClient()
-  const { folder } = await req.json().catch(() => ({}))
+  const { folder, since } = await req.json().catch(() => ({}))
 
   if (folder !== undefined) {
     const folderId = typeof folder === 'string' ? folderIdFrom(folder) : null
     if (!folderId) return NextResponse.json({ error: 'bad_link' }, { status: 400 })
     let found
     try {
-      found = await getFolder(await driveToken(), folderId)
+      found = await readFolder(folderId)
     } catch (err: any) {
       console.error('Could not open the Drive folder:', err?.message || err)
       return NextResponse.json({ error: syncErrorFor(err) }, { status: 400 })
     }
-    if (!found) return NextResponse.json({ error: 'not_folder' }, { status: 400 })
+    if (found.docs.length === 0) return NextResponse.json({ error: 'empty' }, { status: 400 })
     const { error } = await supabase.from('play_books_connections').upsert({
-      user_id: user.id, folder_id: found.id, folder_name: found.name, last_synced_at: null, last_error: null,
+      user_id: user.id, folder_id: folderId, folder_name: found.name, last_synced_at: null, last_error: null,
     }, { onConflict: 'user_id' })
     if (error) {
       console.error('Could not save the Drive folder:', error.message)
@@ -58,5 +53,7 @@ export async function POST(req: Request) {
 
   const { data: connection } = await supabase.from('play_books_connections').select('folder_id').eq('user_id', user.id).maybeSingle()
   if (!connection) return NextResponse.json({ error: 'not_connected' }, { status: 400 })
-  return NextResponse.json(await syncPlayBooks(supabase, user.id, connection.folder_id, started + 25_000))
+  const from = typeof since === 'number' && since <= started ? since : started
+  const result = await syncPlayBooks(supabase, user.id, connection.folder_id, started + 25_000, from)
+  return NextResponse.json({ ...result, since: from })
 }
