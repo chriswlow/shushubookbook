@@ -140,7 +140,7 @@ export function parsePlayNotes(allLines: NoteLine[], fileName: string): PlayNote
     open = []
   }
 
-  const fromName = titleFromFileName(fileName)
+  const fromName = cleanTitle(titleFromFileName(fileName))
   // The wording depends on the account's language, so colored text with a date
   // and a page number also counts.
   if (countsAt < 0 && !fromName && !entries.some(e => e.page !== null && e.lines.some(l => l.colored))) return null
