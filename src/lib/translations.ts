@@ -48,6 +48,8 @@ export const translations = {
       by: 'by',
       pageShort: 'p.',
       quoteTotal: (n: number) => `${n} ${n === 1 ? 'quote' : 'quotes'}`,
+      bookSummary: (shown: number, total: number) =>
+        `${shown === total ? '' : `${shown} of `}${total} ${total === 1 ? 'book' : 'books'}`,
       quoteSummary: (n: number, query: string, book: string) =>
         `${n} ${n === 1 ? 'quote' : 'quotes'}${query ? ` matching “${query}”` : ''}${book ? ` in ${book}` : ''}`,
       noQuoteMatches: (query: string, book: string) =>
@@ -226,6 +228,8 @@ export const translations = {
       by: '',
       pageShort: 'p.',
       quoteTotal: (n: number) => `${n} 則書摘`,
+      bookSummary: (shown: number, total: number) =>
+        shown === total ? `共 ${total} 本書` : `共 ${total} 本書，符合 ${shown} 本`,
       quoteSummary: (n: number, query: string, book: string) =>
         `${book ? `《${book}》` : ''}${query ? `符合「${query}」的書摘：` : '共 '}${n} 則`,
       noQuoteMatches: (query: string, book: string) =>
