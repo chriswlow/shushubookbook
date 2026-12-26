@@ -52,6 +52,8 @@ export const translations = {
         `${n} ${n === 1 ? 'quote' : 'quotes'}${query ? ` matching “${query}”` : ''}${book ? ` in ${book}` : ''}`,
       noQuoteMatches: (query: string, book: string) =>
         query ? `No quotes match “${query}”${book ? ` in ${book}` : ''}.` : 'No quotes from this book yet.',
+      webQuotesHint: 'Until you add your own, ShuDrop searches the web for popular quotes to use in your emails.',
+      webQuotesShort: 'Emails use popular quotes from the web',
       showAllQuotes: 'Show all quotes',
       saveQuote: 'Save quote',
       close: 'Close',
@@ -228,6 +230,8 @@ export const translations = {
         `${book ? `《${book}》` : ''}${query ? `符合「${query}」的書摘：` : '共 '}${n} 則`,
       noQuoteMatches: (query: string, book: string) =>
         query ? `${book ? `《${book}》中` : ''}找不到符合「${query}」的書摘。` : '這本書還沒有書摘。',
+      webQuotesHint: '在你加入自己的書摘之前，ShuDrop 會上網搜尋熱門書摘，用在寄給你的郵件中。',
+      webQuotesShort: '郵件會使用網路上的熱門書摘',
       showAllQuotes: '顯示所有書摘',
       saveQuote: '儲存書摘',
       close: '關閉',

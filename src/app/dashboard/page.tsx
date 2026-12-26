@@ -738,7 +738,10 @@ export default function DashboardPage() {
 
                   <div className="px-5 md:px-8 pb-6">
                     {quotes.length === 0 ? (
-                      <p className="py-10 font-serif text-[21px]">{t.dashboard.noQuotes}</p>
+                      <div className="py-10">
+                        <p className="font-serif text-[21px]">{t.dashboard.noQuotes}</p>
+                        {books.length > 0 && <p className="mt-2 max-w-[62ch] text-soft">{t.dashboard.webQuotesHint}</p>}
+                      </div>
                     ) : (
                       <>
                         <p role="status" className="pt-5 text-soft">
@@ -746,8 +749,11 @@ export default function DashboardPage() {
                         </p>
                         {shownCount === 0 && (
                           <div className="py-8">
-                            <p className="font-serif text-[21px] mb-4">{t.dashboard.noQuoteMatches(query, filterBook?.title ?? '')}</p>
-                            <button onClick={() => goToQuotes('')} className="btn-secondary">{t.dashboard.showAllQuotes}</button>
+                            <p className="font-serif text-[21px]">{t.dashboard.noQuoteMatches(query, filterBook?.title ?? '')}</p>
+                            {filterBook && !quoteTotals.has(filterBook.id) && (
+                              <p className="mt-2 max-w-[62ch] text-soft">{t.dashboard.webQuotesHint}</p>
+                            )}
+                            <button onClick={() => goToQuotes('')} className="mt-4 btn-secondary">{t.dashboard.showAllQuotes}</button>
                           </div>
                         )}
                         {quoteGroups.map(book => (
@@ -902,6 +908,7 @@ export default function DashboardPage() {
                         <div className="flex-[1_1_180px] min-w-0">
                           <h2 className="font-serif text-[21px] font-semibold leading-snug"><Highlighted text={book.title} query={bookSearch} /></h2>
                           {book.author && <p className="text-soft mt-0.5"><Highlighted text={book.author} query={bookSearch} /></p>}
+                          {!quoteTotals.has(book.id) && <p className="mt-1 text-base text-soft">{t.dashboard.webQuotesShort}</p>}
                         </div>
                         <button onClick={() => goToQuotes(book.id)} className="min-h-[44px] underline underline-offset-4 hover:text-ink-hover">
                           {t.dashboard.quoteTotal(quoteTotals.get(book.id) ?? 0)}
