@@ -4,8 +4,8 @@ import { looseKey, withLineBreaks } from '@/lib/quote-text'
 const withoutSpaces = (text: string) => text.replace(/\s+/g, '')
 
 // "the end.The next": Play Books can lose the break between two paragraphs.
-const GLUED = /\p{Ll}{2}[.!?][”"’)]?[“"‘(]?\p{Lu}\p{Ll}/u
-const LONG_BLOCK = 500
+const GLUED = /\p{Ll}{2}[.!?:][”"’')]*[“"‘(]*\p{Lu}/u
+const LONG_BLOCK = 400
 
 export type ReviewReason = 'unsure' | 'short' | 'cut' | 'spacing' | 'similar'
 
@@ -17,6 +17,9 @@ export function findProblem(text: string): ReviewReason | null {
   const hasCjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text)
   if (hasCjk ? looseKey(text).length < 5 : text.split(/\s+/).length < 3) return 'short'
   if (/(…|\.\.\.)$/.test(text)) return 'cut'
+  // "We grieve because we love. G": the first letters of the next sentence.
+  if (/[.!?][”"’)]? \p{L}{1,2}$| \p{L}$/u.test(text)) return 'cut'
+  if (/ (and|or|but|the|an|to|of|that)$/.test(text)) return 'cut'
   // "exam- ple" is a word split across two lines or pages.
   if (GLUED.test(text) || /\p{Ll}- (?!and\b|or\b|to\b)\p{Ll}/u.test(text)) return 'spacing'
   return null
