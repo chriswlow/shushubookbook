@@ -1,6 +1,6 @@
 import { createHash } from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { authorFits, sameFullTitle, sameMainTitle } from '@/lib/book-match'
+import { authorFits, sameFullTitle, sameMainTitle, shorterTitles } from '@/lib/book-match'
 import { DriveError, downloadDocx, readFolder, type DriveDoc } from '@/lib/google-drive'
 import { parsePlayNotes, readDocxLines } from '@/lib/play-books-notes'
 import { findProblem, formatQuotes, type ReviewReason } from '@/lib/quote-checks'
@@ -30,6 +30,10 @@ export function findBook(books: Book[], title: string, author: string): Book | u
   const candidates = books.filter(b => authorFits(b.author, author))
   const exact = candidates.find(b => sameFullTitle(b.title, title))
   if (exact) return exact
+  // Play Books can name only a co-author. The same title and subtitle is enough
+  // to tell that it is the same book.
+  const sameSubtitle = books.filter(b => sameFullTitle(b.title, title) && shorterTitles(title).length > 0)
+  if (sameSubtitle.length === 1) return sameSubtitle[0]
   const sameMain = candidates.filter(b => sameMainTitle(b.title, title))
   return sameMain.length === 1 ? sameMain[0] : undefined
 }
@@ -50,7 +54,7 @@ async function syncDoc(supabase: SupabaseClient, userId: string, doc: DriveDoc, 
   const notes = parsePlayNotes(await readDocxLines(data), doc.name)
   if (!notes) return // some other document in the folder
   if (notes.highlights.length === 0) {
-    if (notes.bookmarksSkipped === 0) result.unreadable.push(doc.name)
+    if (notes.missing) result.unreadable.push(doc.name)
     result.bookmarksSkipped += notes.bookmarksSkipped
     return
   }
@@ -84,7 +88,8 @@ async function syncDoc(supabase: SupabaseClient, userId: string, doc: DriveDoc, 
   const texts = await formatQuotes(entries.map(([, h]) => h.text))
   const items: { item_key: string; status: 'imported' | 'review'; reason: ReviewReason | null; text: string; page_number: number | null; isNew: boolean }[] =
     entries.map(([key, h], i) => {
-      const alreadySaved = savedKeys.includes(key)
+      // Part of a saved quote adds nothing new. More than a saved quote might.
+      const alreadySaved = savedKeys.some(k => k === key || (key.length >= 20 && k.includes(key)))
       const overlaps = savedKeys.some(k => keysOverlap(k, key))
       const reason = alreadySaved ? null : h.unsure ? 'unsure' : overlaps ? 'similar' : findProblem(texts[i])
       return { item_key: itemKey(key), status: reason ? 'review' : 'imported', reason, text: texts[i], page_number: h.page, isNew: !alreadySaved }
