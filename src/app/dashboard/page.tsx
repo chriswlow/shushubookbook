@@ -892,6 +892,12 @@ export default function DashboardPage() {
                 </section>
               )}
 
+              {books.length > 0 && (
+                <p role="status" className="px-5 md:px-7 pt-5 text-soft">
+                  {t.dashboard.bookSummary(shownBooks.length, books.length)}
+                </p>
+              )}
+
               {books.length === 0 ? (
                 <p className="px-5 md:px-7 py-10 font-serif text-[21px]">{t.dashboard.noBooks}</p>
               ) : shownBooks.length === 0 ? (
